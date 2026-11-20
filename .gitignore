@@ -50,6 +50,9 @@ coverage.xml
 !product_api/.env.example
 # Sensitive Product API site registry (alias -> datasource ids); only the example is committed
 product_api/site_product_registry.yaml
+product_api/site_product_registry.blue_farm.yaml
+product_api/site_product_registry.lk_farm.yaml
+product_api/site_product_registry.charalambides.yaml
 .venv
 env/
 venv/
