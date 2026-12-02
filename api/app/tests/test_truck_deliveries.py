@@ -28,6 +28,10 @@ def delivery_record(**overrides):
         "cow_milk_delivered_kg": 500.0,
         "total_cow_milk_in_truck_kg": 1200.0,
         "total_milk_in_truck_kg": 1200.0,
+        "cow_milk_delivered_liters": None,
+        "total_cow_milk_in_truck_liters": None,
+        "total_milk_in_truck_liters": None,
+        "import_group_id": None,
         "silo_number": 1,
         "production_batch_numbers": None,
         "batch_produced_date": None,
@@ -425,6 +429,7 @@ class TestTruckDeliveryRoutes:
             month=7,
             farm_of_origin="LK Farm",
             total_milk_kg=3600.0,
+            total_milk_liters=None,
             delivery_count=3
         )
 

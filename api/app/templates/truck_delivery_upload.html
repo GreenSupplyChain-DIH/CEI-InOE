@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Truck milk delivery upload</title>
+    <style>
+        body { font: 16px system-ui, sans-serif; background: #e8f5ee; color: #173c28; margin: 0; padding: 2rem; }
+        main { max-width: 650px; margin: auto; padding: 2rem; background: white; border-radius: 12px; }
+        label { display: block; font-weight: 600; margin-top: 1.2rem; }
+        input:not([type=checkbox]) { box-sizing: border-box; width: 100%; padding: .7rem; margin-top: .3rem; }
+        .warning { background: #fff4d6; padding: 1rem; border-radius: 6px; }
+        button { margin-top: 1.2rem; padding: .8rem 1.2rem; background: #1a6b3c; color: white; border: 0; border-radius: 6px; cursor: pointer; }
+        button:disabled { opacity: .6; }
+        #result { white-space: pre-wrap; margin-top: 1rem; }
+        .error { color: #a02222; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Truck milk delivery upload</h1>
+    <p>Upload an Excel (.xlsx or .xls) or UTF-8 semicolon CSV receipt export, up to 10 MiB.
+        Only Blue Farm and LK Farm receipts are saved. Cow-milk quantities are stored in liters.</p>
+    <p class="warning">Each file must contain all producers for every vehicle and arrival date in the file.
+        Multiple trips by the same vehicle on the same day are combined. The system cannot verify
+        that a group is complete; incomplete files produce incorrect totals.</p>
+    <form id="uploadForm">
+        <label for="apiKey">Superuser API key</label>
+        <input id="apiKey" type="password" autocomplete="off" required>
+        <label for="file">Receipt export</label>
+        <input id="file" type="file" accept=".csv,.xlsx,.xls" required>
+        <label><input id="complete" type="checkbox" required>
+            I confirm each vehicle/date group contains all producers.</label>
+        <button id="submit" type="submit">Upload deliveries</button>
+    </form>
+    <div id="result" role="status" aria-live="polite"></div>
+    <p><a href="/truck-delivery-search">Search deliveries</a></p>
+</main>
+<script>
+    const form = document.getElementById('uploadForm');
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const button = document.getElementById('submit');
+        const result = document.getElementById('result');
+        const body = new FormData();
+        body.append('file', document.getElementById('file').files[0]);
+        body.append('complete_groups', String(document.getElementById('complete').checked));
+        button.disabled = true;
+        result.className = '';
+        result.textContent = 'Uploading and validating…';
+        try {
+            const response = await fetch('/api/v1/truck-deliveries/upload', {
+                method: 'POST',
+                headers: { 'X-API-Key': document.getElementById('apiKey').value.trim() },
+                body
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                const detail = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
+                throw new Error(detail || `HTTP ${response.status}`);
+            }
+            result.textContent = `Imported ${data.inserted} receipts; skipped ${data.skipped} identical receipts. ${data.groups} vehicle/date groups processed.`;
+        } catch (error) {
+            result.className = 'error';
+            result.textContent = `Upload failed: ${error.message}`;
+        } finally {
+            button.disabled = false;
+        }
+    });
+</script>
+</body>
+</html>

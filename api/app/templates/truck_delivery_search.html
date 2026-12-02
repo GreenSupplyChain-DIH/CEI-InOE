@@ -401,9 +401,9 @@
                         <th>Truck / Vehicle No.</th>
                         <th>Receipt No.</th>
                         <th>Farm of Origin</th>
-                        <th>Cow's Milk Delivered (kg)</th>
-                        <th>Total Cow's Milk in Truck (kg)</th>
-                        <th>Total Milk in Truck (kg)</th>
+                        <th>Cow's Milk Delivered</th>
+                        <th>Total Cow's Milk in Truck</th>
+                        <th>Total Milk in Truck</th>
                         <th>Silo</th>
                         <th>Production Batch No.(s)</th>
                         <th>Date Batch Produced</th>
@@ -422,7 +422,17 @@
     <!-- Edit Modal -->
     <div class="modal-overlay" id="editModal">
         <div class="modal-content">
-            <div class="modal-header">Edit Production Batch Info</div>
+            <div class="modal-header">Edit Storage and Production Batch Info</div>
+            <div class="form-group">
+                <label for="editSilo">Silo</label>
+                <select id="editSilo">
+                    <option value="">Unknown</option>
+                    <option value="0">Other</option>
+                    <option value="1">1</option>
+                    <option value="2">2</option>
+                    <option value="3">3</option>
+                </select>
+            </div>
             <div class="form-group">
                 <label for="editBatchNumbers">Production Batch Number(s)</label>
                 <input type="text" id="editBatchNumbers" placeholder="e.g. B2026-001, B2026-002">
@@ -453,6 +463,17 @@
     function fmtNum(v) {
         if (v == null) return '—';
         return parseFloat(v).toLocaleString('el-GR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, ch =>
+            ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
+    }
+
+    function fmtQuantity(kg, liters) {
+        if (kg != null) return `${fmtNum(kg)} kg`;
+        if (liters != null) return `${fmtNum(liters)} L`;
+        return '—';
     }
 
     function showMessage(text, type = 'error') {
@@ -566,14 +587,14 @@
                 tr.innerHTML = `
                     <td>${i + 1}</td>
                     <td>${fmtDate(r.reception_date)}</td>
-                    <td>${r.truck_id}</td>
-                    <td>${r.receipt_number}</td>
-                    <td>${r.farm_of_origin}</td>
-                    <td style="text-align:right">${fmtNum(r.cow_milk_delivered_kg)}</td>
-                    <td style="text-align:right">${fmtNum(r.total_cow_milk_in_truck_kg)}</td>
-                    <td style="text-align:right">${fmtNum(r.total_milk_in_truck_kg)}</td>
-                    <td><span class="silo-badge silo-${r.silo_number}">Silo ${r.silo_number === 0 ? 'Other' : r.silo_number}</span></td>
-                    <td>${r.production_batch_numbers || '—'}</td>
+                    <td>${escapeHtml(r.truck_id)}</td>
+                    <td>${escapeHtml(r.receipt_number)}</td>
+                    <td>${escapeHtml(r.farm_of_origin)}</td>
+                    <td style="text-align:right">${fmtQuantity(r.cow_milk_delivered_kg, r.cow_milk_delivered_liters)}</td>
+                    <td style="text-align:right">${fmtQuantity(r.total_cow_milk_in_truck_kg, r.total_cow_milk_in_truck_liters)}</td>
+                    <td style="text-align:right">${fmtQuantity(r.total_milk_in_truck_kg, r.total_milk_in_truck_liters)}</td>
+                    <td>${r.silo_number == null ? '—' : `Silo ${r.silo_number === 0 ? 'Other' : escapeHtml(r.silo_number)}`}</td>
+                    <td>${escapeHtml(r.production_batch_numbers || '—')}</td>
                     <td>${fmtDate(r.batch_produced_date)}</td>
                     <td class="no-print"><button class="edit-btn" onclick="openEditModal(${r.id})">✎ Edit</button></td>
                 `;
@@ -614,8 +635,8 @@
             const div = document.createElement('div');
             div.className = 'summary-item';
             div.innerHTML = `
-                <div class="summary-item-label">${monthName} – ${item.farm_of_origin}</div>
-                <div class="summary-item-value">${fmtNum(item.total_milk_kg)} kg</div>
+                <div class="summary-item-label">${escapeHtml(monthName)} – ${escapeHtml(item.farm_of_origin)}</div>
+                <div class="summary-item-value">${[item.total_milk_kg == null ? null : `${fmtNum(item.total_milk_kg)} kg`, item.total_milk_liters == null ? null : `${fmtNum(item.total_milk_liters)} L`].filter(Boolean).join(' / ')}</div>
                 <div class="summary-item-label" style="margin-top:4px;font-size:10px;">${item.delivery_count} ${item.delivery_count === 1 ? 'delivery' : 'deliveries'}</div>
             `;
             grid.appendChild(div);
@@ -633,6 +654,7 @@
         editingRecordId = recordId;
         document.getElementById('editBatchNumbers').value = record.production_batch_numbers || '';
         document.getElementById('editBatchDate').value = record.batch_produced_date || '';
+        document.getElementById('editSilo').value = record.silo_number == null ? '' : String(record.silo_number);
         document.getElementById('editModal').classList.add('show');
     }
 
@@ -654,6 +676,8 @@
         const batchDate = document.getElementById('editBatchDate').value;
 
         const payload = {};
+        const silo = document.getElementById('editSilo').value;
+        payload.silo_number = silo === '' ? null : Number(silo);
         if (batchNumbers) payload.production_batch_numbers = batchNumbers;
         if (batchDate) payload.batch_produced_date = batchDate;
 

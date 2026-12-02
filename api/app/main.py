@@ -10,7 +10,7 @@ import logging
 from app.config import settings, get_cors_origins
 from app.auth import AuthenticatedPrincipal, verify_api_key, require_superuser
 from shared.database import get_engine, close_engine
-from app.routers import health, energy, environmental, dairy, datasources, batches, forecast, sites, solar, upload, truck_deliveries, principals
+from app.routers import health, energy, environmental, dairy, datasources, batches, forecast, sites, solar, truck_deliveries, principals
 
 # Configure logging
 logging.basicConfig(
@@ -136,13 +136,6 @@ app.include_router(
 )
 
 app.include_router(
-    upload.router,
-    prefix="/api/v1/upload",
-    tags=["Upload"],
-    dependencies=[Depends(require_superuser)],
-)
-
-app.include_router(
     truck_deliveries.router,
     prefix="/api/v1/truck-deliveries",
     tags=["Truck Milk Deliveries"],
@@ -161,6 +154,13 @@ app.include_router(
 async def serve_truck_delivery_form():
     """Serve the truck milk delivery entry form."""
     html_path = Path(__file__).parent / "templates" / "truck_delivery_form.html"
+    return FileResponse(html_path, media_type="text/html")
+
+
+@app.get("/truck-delivery-upload")
+async def serve_truck_delivery_upload():
+    """Serve the truck milk delivery upload form."""
+    html_path = Path(__file__).parent / "templates" / "truck_delivery_upload.html"
     return FileResponse(html_path, media_type="text/html")
 
 

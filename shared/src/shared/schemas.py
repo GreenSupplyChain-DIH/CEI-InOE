@@ -499,26 +499,6 @@ class HealthResponse(BaseModel):
 
 
 # =============================================================================
-# Data Upload Schemas
-# =============================================================================
-
-class DataUploadRequest(BaseModel):
-    """Schema for data upload form submission (non-file fields)."""
-    field1: Optional[str] = Field(None, description="Placeholder field 1")
-    field2: Optional[str] = Field(None, description="Placeholder field 2")
-
-
-class DataUploadResponse(BaseModel):
-    """Response after successful data upload."""
-    success: bool
-    message: str
-    batch_id: Optional[UUID] = None
-    filename: Optional[str] = None
-    file_size_bytes: Optional[int] = None
-    fields: Optional[dict[str, Any]] = None
-
-
-# =============================================================================
 # Truck Milk Delivery Schemas
 # =============================================================================
 
@@ -547,7 +527,7 @@ class TruckMilkDeliveryUpdate(BaseModel):
     cow_milk_delivered_kg: Optional[float] = Field(None, gt=0)
     total_cow_milk_in_truck_kg: Optional[float] = Field(None, gt=0)
     total_milk_in_truck_kg: Optional[float] = Field(None, gt=0)
-    silo_number: Optional[int] = Field(None, ge=1, le=2)
+    silo_number: Optional[int] = Field(None, ge=0, le=3)
     production_batch_numbers: Optional[str] = None
     batch_produced_date: Optional[date] = None
 
@@ -555,6 +535,13 @@ class TruckMilkDeliveryUpdate(BaseModel):
 class TruckMilkDeliveryRead(TruckMilkDeliveryBase):
     model_config = ConfigDict(from_attributes=True)
 
+    cow_milk_delivered_kg: Optional[float] = None
+    total_cow_milk_in_truck_kg: Optional[float] = None
+    total_milk_in_truck_kg: Optional[float] = None
+    cow_milk_delivered_liters: Optional[float] = None
+    total_cow_milk_in_truck_liters: Optional[float] = None
+    total_milk_in_truck_liters: Optional[float] = None
+    silo_number: Optional[int] = None
     id: int
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None

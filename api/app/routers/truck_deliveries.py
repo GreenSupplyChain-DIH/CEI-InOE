@@ -1,13 +1,15 @@
 """Truck milk delivery endpoints."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
 from sqlalchemy import func, extract
+from sqlalchemy.exc import IntegrityError
 from datetime import date
 from typing import Optional
 
 from app.db.session import get_db
-from shared.models import TruckMilkDelivery
+from shared.models import TruckMilkDelivery, TruckMilkDeliveryImportGroup
+from app.truck_delivery_import import MAX_FILE_BYTES, ImportValidationError, parse_file
 from shared.schemas import (
     TruckMilkDeliveryCreate,
     TruckMilkDeliveryRead,
@@ -16,6 +18,92 @@ from shared.schemas import (
 )
 
 router = APIRouter()
+
+
+@router.post("/upload")
+async def upload_deliveries(
+    file: UploadFile = File(...),
+    complete_groups: bool = Form(...),
+    db: Session = Depends(get_db),
+):
+    """Import complete vehicle/date groups from a producer receipt export."""
+    if not complete_groups:
+        raise HTTPException(status_code=400, detail="Confirm that each vehicle/date group is complete.")
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="A filename is required.")
+    content = await file.read(MAX_FILE_BYTES + 1)
+    try:
+        groups = parse_file(file.filename, content)
+    except ImportValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    inserted = 0
+    skipped = 0
+    try:
+        for group in groups:
+            existing_group = db.query(TruckMilkDeliveryImportGroup).filter_by(
+                reception_date=group.day, truck_id=group.truck
+            ).first()
+            if existing_group and existing_group.fingerprint != group.fingerprint:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Conflicting or incomplete group: {group.day} / {group.truck}.",
+                )
+            if not existing_group:
+                existing_group = TruckMilkDeliveryImportGroup(
+                    reception_date=group.day, truck_id=group.truck,
+                    fingerprint=group.fingerprint, row_count=len(group.receipts),
+                    total_cow_milk_liters=group.total,
+                )
+                db.add(existing_group)
+                db.flush()
+                is_new = True
+            else:
+                is_new = False
+
+            for receipt in group.receipts:
+                if not receipt.selected:
+                    continue
+                existing = db.query(TruckMilkDelivery).filter_by(receipt_number=receipt.receipt).first()
+                if existing:
+                    if (not is_new and existing.import_group_id == existing_group.id
+                            and existing.reception_date == group.day
+                            and existing.truck_id == group.truck
+                            and existing.farm_of_origin == receipt.producer_name
+                            and existing.cow_milk_delivered_liters == receipt.liters
+                            and existing.total_cow_milk_in_truck_liters == group.total):
+                        skipped += 1
+                        continue
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Row {receipt.line}: receipt {receipt.receipt!r} conflicts with an existing delivery.",
+                    )
+                if not is_new:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Row {receipt.line}: previously imported receipt {receipt.receipt!r} is missing.",
+                    )
+                db.add(TruckMilkDelivery(
+                    reception_date=group.day,
+                    truck_id=group.truck,
+                    receipt_number=receipt.receipt,
+                    farm_of_origin=receipt.producer_name,
+                    cow_milk_delivered_liters=receipt.liters,
+                    total_cow_milk_in_truck_liters=group.total,
+                    import_group_id=existing_group.id,
+                ))
+                inserted += 1
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="An upload or receipt conflicts with another transaction; refresh and retry.",
+        ) from exc
+    return {"inserted": inserted, "skipped": skipped, "groups": len(groups)}
 
 
 @router.post("/", response_model=TruckMilkDeliveryRead, status_code=201)
@@ -101,6 +189,10 @@ def update_delivery(
         raise HTTPException(status_code=404, detail="Delivery not found")
 
     updates = payload.model_dump(exclude_unset=True)
+    if delivery.import_group_id is not None and set(updates) - {
+        "silo_number", "production_batch_numbers", "batch_produced_date"
+    }:
+        raise HTTPException(status_code=409, detail="Imported receipt fields cannot be edited.")
     if "receipt_number" in updates and updates["receipt_number"] != delivery.receipt_number:
         conflict = db.query(TruckMilkDelivery).filter(
             TruckMilkDelivery.receipt_number == updates["receipt_number"]
@@ -125,11 +217,7 @@ def get_monthly_summary(
     end_date: Optional[date] = Query(None, description="Filter by reception date (to)"),
     db: Session = Depends(get_db),
 ):
-    """Get monthly milk delivery totals per farm.
-    
-    Returns aggregated data grouped by month and farm, showing total milk delivered.
-    Useful for reporting and trend analysis.
-    """
+    """Get farm-delivered cow milk by month, separately in kilograms and liters."""
     if start_date and end_date and start_date > end_date:
         raise HTTPException(
             status_code=400, detail="start_date must be before or equal to end_date"
@@ -140,7 +228,8 @@ def get_monthly_summary(
         extract('year', TruckMilkDelivery.reception_date).label('year'),
         extract('month', TruckMilkDelivery.reception_date).label('month'),
         TruckMilkDelivery.farm_of_origin,
-        func.sum(TruckMilkDelivery.total_milk_in_truck_kg).label('total_milk_kg'),
+        func.sum(TruckMilkDelivery.cow_milk_delivered_kg).label('total_milk_kg'),
+        func.sum(TruckMilkDelivery.cow_milk_delivered_liters).label('total_milk_liters'),
         func.count(TruckMilkDelivery.id).label('delivery_count'),
     )
     
@@ -162,7 +251,8 @@ def get_monthly_summary(
             "year": int(r.year),
             "month": int(r.month),
             "farm_of_origin": r.farm_of_origin,
-            "total_milk_kg": float(r.total_milk_kg),
+            "total_milk_kg": float(r.total_milk_kg) if r.total_milk_kg is not None else None,
+            "total_milk_liters": float(r.total_milk_liters) if r.total_milk_liters is not None else None,
             "delivery_count": r.delivery_count,
         }
         for r in results
@@ -175,5 +265,10 @@ def delete_delivery(delivery_id: int, db: Session = Depends(get_db)):
     delivery = db.get(TruckMilkDelivery, delivery_id)
     if not delivery:
         raise HTTPException(status_code=404, detail="Delivery not found")
+    if delivery.import_group_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Imported deliveries cannot be deleted individually because they belong to a complete import group.",
+        )
     db.delete(delivery)
     db.commit()
