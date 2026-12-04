@@ -191,6 +191,14 @@ class EnergyHourlyRead(EnergyHourlyBase):
     ingested_at: Optional[datetime] = None
 
 
+class SiteEnergyHourRead(BaseModel):
+    """Available consumption and meter coverage for one hour at a site."""
+    ts: datetime
+    energy_kwh: Optional[float]
+    observed_meters: int
+    expected_meters: int
+
+
 class EnergyDailyBase(BaseModel):
     """Base schema for daily energy data."""
     ts: date
@@ -496,6 +504,10 @@ class PaginatedResponse(BaseModel):
 class PaginatedEnergyDailyAggregateResponse(PaginatedResponse):
     """Paginated daily energy aggregates."""
     data: list[EnergyDailyAggregateRead]
+
+
+class PaginatedSiteEnergyHourlyResponse(PaginatedResponse):
+    data: list[SiteEnergyHourRead]
 
 
 class HealthResponse(BaseModel):

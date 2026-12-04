@@ -86,6 +86,7 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 | `GET /health` | Service health (public) |
 | `GET /ready` | Readiness probe (public) |
 | `GET /api/v1/energy/hourly` | Hourly energy consumption |
+| `GET /api/v1/energy/site-hourly` | Hourly consumption and meter coverage for one site |
 | `GET /api/v1/energy/daily` | Daily energy consumption aggregated from hourly readings for online datasources |
 | `GET /api/v1/energy/latest` | Latest energy reading |
 | `GET /api/v1/energy/stats` | Energy data statistics |
@@ -103,6 +104,19 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 | `GET /api/v1/batches/{batch_id}` | Batch by UUID |
 
 Interactive docs: **http://localhost:8000/docs** (Swagger UI)
+
+For site-hourly energy, supply `site_id`, `start_date` and `end_date` (inclusive
+Cyprus dates, up to 366 days). The response contains elapsed hour slots newest
+first, with offset-aware timestamps that distinguish the repeated autumn hour.
+All energy meters visible to the caller at this site count toward `expected_meters`,
+including offline meters. As in `energy/hourly`, readings are attributed through
+their ingest batch. Duplicate readings for one meter and hour count once, using
+the latest ingestion. Repeat the optional `datasource_id` parameter to narrow
+the selection, for example to the meters authorized for a dashboard user.
+`energy_kwh` sums the available on-the-hour readings, including measured zeroes.
+It is null when `observed_meters` is zero. Use hours with
+`observed_meters == expected_meters` for full-site comparisons and peak hourly consumption.
+A site with no accessible energy meters returns an empty page.
 
 The daily energy endpoint returns datasource/day aggregates, including missing
 days, rather than stored daily records. It accepts inclusive date ranges of at
