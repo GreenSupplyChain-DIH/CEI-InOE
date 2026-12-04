@@ -9,12 +9,12 @@ from app.db.queries import dairy as dairy_queries
 from app.config import settings
 from app.auth import AuthenticatedPrincipal, ensure_datasource_access, verify_api_key
 
-from shared import DairyProductionRead, PaginatedResponse
+from shared import DairyProductionRead, PaginatedDairyDailyResponse
 
 router = APIRouter()
 
 
-@router.get("/daily", response_model=PaginatedResponse)
+@router.get("/daily", response_model=PaginatedDairyDailyResponse)
 async def get_dairy_production(
     start_date: date | None = Query(None, description="Start date (inclusive)"),
     end_date: date | None = Query(None, description="End date (inclusive)"),
@@ -51,8 +51,8 @@ async def get_dairy_production(
         page_size=page_size
     )
     
-    return PaginatedResponse(
-        data=[DairyProductionRead.model_validate(r) for r in records],
+    return PaginatedDairyDailyResponse(
+        data=records,
         total=total,
         page=page,
         page_size=page_size,

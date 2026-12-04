@@ -6,10 +6,11 @@ Uses ConfigDict(from_attributes=True) to auto-convert from ORM objects.
 """
 
 from datetime import datetime, date
+from math import isfinite
 from typing import Optional, Any, Literal
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from shared.models import SiteType
 
@@ -367,6 +368,16 @@ class DairyProductionRead(DairyProductionBase):
     ingested_at: Optional[datetime] = None
 
 
+class DairyDailyRead(DairyProductionRead):
+    estimated_herd_kg: Optional[float] = Field(description="Estimated herd milk production in kg for this daily record.")
+
+    @field_validator("day_production_per_cow_kg")
+    @classmethod
+    def finite_yield(cls, value: Optional[float]) -> Optional[float]:
+        # PostgreSQL numeric accepts NaN, which cannot be represented in a JSON response.
+        return value if value is not None and isfinite(value) else None
+
+
 class DairyProductionMonthlySummary(BaseModel):
     """Monthly summary of dairy production."""
     month: date
@@ -561,6 +572,10 @@ class PaginatedResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
+
+
+class PaginatedDairyDailyResponse(PaginatedResponse):
+    data: list[DairyDailyRead]
 
 
 class PaginatedEnergyDailyAggregateResponse(PaginatedResponse):

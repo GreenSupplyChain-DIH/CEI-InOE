@@ -444,7 +444,7 @@ def test_environmental_error_paths(client, auth_headers, monkeypatch):
 
 
 def test_dairy_routes(client, auth_headers, monkeypatch):
-    monkeypatch.setattr(dairy.dairy_queries, "get_production", lambda **kwargs: ([dairy_record()], 1))
+    monkeypatch.setattr(dairy.dairy_queries, "get_production", lambda **kwargs: ([dairy_record(estimated_herd_kg=2745.6)], 1))
     monkeypatch.setattr(dairy.dairy_queries, "get_latest", lambda session, datasource_id: dairy_record())
     monkeypatch.setattr(dairy.dairy_queries, "get_stats", lambda session: {"animals": 88})
 
@@ -455,6 +455,7 @@ def test_dairy_routes(client, auth_headers, monkeypatch):
     )
     assert daily.status_code == 200
     assert daily.json()["data"][0]["number_of_animals"] == 88
+    assert daily.json()["data"][0]["estimated_herd_kg"] == 2745.6
 
     latest = client.get("/api/v1/dairy/latest", headers=auth_headers, params={"datasource_id": 12})
     assert latest.status_code == 200

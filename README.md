@@ -99,7 +99,7 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 | `GET /api/v1/environmental/stats` | Environmental statistics |
 | `GET /api/v1/forecast/latest` | Latest forecast run as hourly forecast slots |
 | `GET /api/v1/forecast/history` | Forecast records filtered by valid-time window |
-| `GET /api/v1/dairy/daily` | Daily dairy production records |
+| `GET /api/v1/dairy/daily` | Daily dairy production records with estimated herd output. `estimated_herd_kg` multiplies daily kg per cow by the animal count for that record. Missing or invalid inputs yield null. A valid zero yields 0. |
 | `GET /api/v1/dairy/latest` | Latest dairy production record |
 | `GET /api/v1/dairy/stats` | Dairy statistics |
 | `GET /api/v1/datasources` | List datasources (devices, files, APIs) |

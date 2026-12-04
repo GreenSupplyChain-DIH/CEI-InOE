@@ -7,6 +7,7 @@ Single source of truth for database schema.
 """
 
 from datetime import datetime, date
+from decimal import Decimal
 from typing import Optional
 from uuid import uuid4
 
@@ -26,10 +27,11 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     UniqueConstraint,
+    case,
     func,
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, column_property, mapped_column, relationship
 
 
 class Base(DeclarativeBase):
@@ -315,6 +317,16 @@ class DairyProduction(Base):
     number_of_animals: Mapped[Optional[int]] = mapped_column(Integer)
     average_lactation_days: Mapped[Optional[int]] = mapped_column(Integer)
     
+    estimated_herd_kg: Mapped[Optional[Decimal]] = column_property(
+        case((
+            (day_production_per_cow_kg >= 0)
+            & (day_production_per_cow_kg < Decimal("Infinity"))
+            & (number_of_animals >= 0),
+            day_production_per_cow_kg * number_of_animals,
+        )),
+        deferred=True,
+    )
+
     # Feed metrics
     fed_per_cow_total_kg: Mapped[Optional[float]] = mapped_column(Numeric(10, 2))
     fed_per_cow_water_kg: Mapped[Optional[float]] = mapped_column(Numeric(10, 2))
