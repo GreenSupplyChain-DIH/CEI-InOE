@@ -116,7 +116,8 @@ newest first. Temperature (°C) and relative humidity (%) are averaged independe
 For each reading with both values and humidity in [0, 100], Pericoli THI is
 `0.8 × T + (RH / 100) × (T − 14.4) + 46.4`. The daily THI is the mean of those
 results. Each mean has its own sample count. Missing values have a null mean and
-zero samples. `thi_observed_hours` counts distinct hours with at least one valid
+zero samples. `temperature_observed_hours` counts distinct hours with a temperature
+reading. `thi_observed_hours` counts distinct hours with at least one valid
 pair. `expected_hours` is the length of the local day (23, 24 or 25 hours).
 
 ---

@@ -85,6 +85,8 @@ def get_daily(
                    * (e.temperature - 14.4) + 46.4)
                    FILTER (WHERE e.humidity BETWEEN 0 AND 100) AS avg_thi,
                count(e.temperature) AS temperature_count,
+               count(DISTINCT date_trunc('hour', e.timestamp AT TIME ZONE 'UTC'))
+                   FILTER (WHERE e.temperature IS NOT NULL) AS temperature_observed_hours,
                count(e.humidity) AS humidity_count,
                count(e.temperature) FILTER (WHERE e.humidity BETWEEN 0 AND 100) AS thi_count,
                count(DISTINCT date_trunc('hour', e.timestamp AT TIME ZONE 'UTC'))

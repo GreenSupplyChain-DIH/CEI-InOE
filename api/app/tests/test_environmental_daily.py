@@ -59,11 +59,12 @@ def test_daily_means_pair_by_reading_and_keep_missing_days(client, auth_headers,
     assert first["data"] == [{
         "datasource_id": 1, "ts": "2025-10-26", "avg_temperature": 15,
         "avg_humidity": 53.5, "avg_thi": pytest.approx((46.4 + 53.52 + 82.88 * 2) / 4),
-        "temperature_count": 6, "humidity_count": 6, "thi_count": 4, "thi_observed_hours": 3, "expected_hours": 25,
+        "temperature_count": 6, "temperature_observed_hours": 5, "humidity_count": 6,
+        "thi_count": 4, "thi_observed_hours": 3, "expected_hours": 25,
     }]
     assert page(2)["data"] == [{
         "datasource_id": 1, "ts": "2025-10-25", "avg_temperature": None,
-        "avg_humidity": None, "avg_thi": None, "temperature_count": 0,
+        "avg_humidity": None, "avg_thi": None, "temperature_count": 0, "temperature_observed_hours": 0,
         "humidity_count": 0, "thi_count": 0, "thi_observed_hours": 0, "expected_hours": 24,
     }]
     assert page(3)["data"] == []
