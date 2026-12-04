@@ -89,6 +89,7 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 | `GET /api/v1/energy/site-hourly` | Hourly consumption and meter coverage for one site |
 | `GET /api/v1/energy/site-daily` | Daily consumption and meter-hour coverage for one site |
 | `GET /api/v1/energy/meter-comparison` | Consumption by meter over shared hours in a site and date range |
+| `GET /api/v1/energy/peak-hours-by-weekday` | Most frequent daily peak hours by weekday across the selected meters |
 | `GET /api/v1/energy/daily` | Daily energy consumption aggregated from hourly readings for online datasources |
 | `GET /api/v1/energy/latest` | Latest energy reading |
 | `GET /api/v1/energy/stats` | Energy data statistics |
@@ -133,6 +134,15 @@ a finite, non-negative reading for it. `expected_hours` counts all hours between
 the two Cyprus day boundaries. Each entry in `meters` gives its `datasource_id`
 and `energy_kwh` summed over the shared hours. If none are shared, the totals
 are null. A measured zero is retained. An empty meter selection returns an empty list.
+
+`energy/peak-hours-by-weekday` accepts the same site, dates and optional meter IDs.
+`daily` gives complete and expected hours for each Cyprus date. A complete hour
+requires a finite reading from every selected meter. Only complete days have a
+`peak_kwh`. Constant days retain their measured maximum and have no distinct
+`peak_hours`. Each tied local hour counts once per day, including the repeated
+autumn hour. `points` lists all most frequent hours per ISO weekday (Monday = 1),
+with their occurrence `count` and the number of non-constant complete `days`
+on that weekday. `complete_days` includes the days counted in `flat_days`.
 
 The daily energy endpoint returns datasource/day aggregates, including missing
 days, rather than stored daily records. It accepts inclusive date ranges of at

@@ -13,6 +13,7 @@ from app.auth import AuthenticatedPrincipal, ensure_datasource_access, verify_ap
 
 from shared import (
     EnergyHourlyRead, EnergyDailyAggregateRead, EnergyMeterComparisonRead, PaginatedResponse,
+    PeakHoursByWeekdayRead,
     PaginatedEnergyDailyAggregateResponse, PaginatedSiteEnergyHourlyResponse, PaginatedSiteEnergyDailyResponse,
 )
 
@@ -133,6 +134,20 @@ async def get_meter_comparison(
     """Return each permitted meter's consumption over the shared hours in the selected period."""
     meter_ids = _site_report_meter_ids(start_date, end_date, datasource_id, principal)
     return energy_queries.get_meter_comparison(db, site_id, start_date, end_date, datasource_ids=meter_ids)
+
+
+@router.get("/peak-hours-by-weekday", response_model=PeakHoursByWeekdayRead)
+async def get_peak_hours_by_weekday(
+    site_id: int = Query(..., ge=1),
+    start_date: date = Query(..., description="First Cyprus calendar day (inclusive)"),
+    end_date: date = Query(..., description="Last Cyprus calendar day (inclusive)"),
+    datasource_id: list[PositiveInt] | None = Query(None, description="Optional meter IDs; repeat to narrow the selection"),
+    db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(verify_api_key),
+):
+    """Report peak hours by weekday for complete days across the selected, permitted meters."""
+    meter_ids = _site_report_meter_ids(start_date, end_date, datasource_id, principal)
+    return energy_queries.get_peak_hours_by_weekday(db, site_id, start_date, end_date, datasource_ids=meter_ids)
 
 
 @router.get("/daily", response_model=PaginatedEnergyDailyAggregateResponse)

@@ -219,6 +219,28 @@ class EnergyMeterComparisonRead(BaseModel):
     meters: list[MeterEnergyTotalRead]
 
 
+class SitePeakDayRead(BaseModel):
+    ts: date
+    complete_hours: int
+    expected_hours: int
+    peak_kwh: Optional[float]
+    peak_hours: list[int]
+
+
+class WeekdayPeakHourRead(BaseModel):
+    weekday: int
+    hour: int
+    count: int
+    days: int
+
+
+class PeakHoursByWeekdayRead(BaseModel):
+    complete_days: int
+    flat_days: int
+    points: list[WeekdayPeakHourRead]
+    daily: list[SitePeakDayRead]
+
+
 class EnergyDailyBase(BaseModel):
     """Base schema for daily energy data."""
     ts: date

@@ -15,6 +15,7 @@ from app.main import app
 PATH = "/api/v1/energy/site-hourly"
 DAILY_PATH = "/api/v1/energy/site-daily"
 COMPARISON_PATH = "/api/v1/energy/meter-comparison"
+PEAKS_PATH = "/api/v1/energy/peak-hours-by-weekday"
 PARAMS = {"site_id": 1, "start_date": "2025-10-26", "end_date": "2025-10-26"}
 
 
@@ -220,12 +221,81 @@ def test_meter_comparison_recomputes_common_hours_for_accessible_meters(client, 
     assert request().json() == empty
 
 
+def test_weekday_peaks_count_ties_once_and_exclude_partial_and_flat_days(client, auth_headers, site_db):
+    site_db.execute(text("""
+        WITH slots AS (
+            SELECT ts AT TIME ZONE 'UTC' AS utc_ts, ts AT TIME ZONE 'Europe/Nicosia' AS local_ts
+            FROM generate_series(timestamptz '2026-10-10 21:00Z', timestamptz '2026-10-26 21:00Z',
+                                 interval '1 hour') AS hours(ts)
+        )
+        INSERT INTO fact_energy_hourly (source_batch_id, datasource_id, ts, energy_kwh)
+        SELECT batch_id, id, utc_ts, CASE
+            WHEN local_ts::date = '2026-10-26' AND extract(hour FROM local_ts) = 11 THEN 13
+            WHEN extract(isodow FROM local_ts) = 7 AND extract(hour FROM local_ts) IN (3, 8) THEN 6
+            WHEN local_ts::date = '2026-10-11' AND extract(hour FROM local_ts) = 9 THEN 6
+            ELSE 0 END
+        FROM slots CROSS JOIN (VALUES (10, 1), (20, 2)) AS meters(batch_id, id)
+        WHERE local_ts::date IN ('2026-10-11', '2026-10-12', '2026-10-18', '2026-10-25', '2026-10-26')
+          AND NOT (id = 2 AND local_ts = '2026-10-18 07:00')
+    """))
+    params = {**PARAMS, "start_date": "2026-10-11", "end_date": "2026-10-26"}
+    response = client.get(PEAKS_PATH, params=params, headers=auth_headers)
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["complete_days"], body["flat_days"]) == (4, 1)
+    assert body["points"] == [
+        {"weekday": 1, "hour": 11, "count": 1, "days": 1},
+        {"weekday": 7, "hour": 3, "count": 2, "days": 2},
+        {"weekday": 7, "hour": 8, "count": 2, "days": 2},
+    ]
+    assert len(body["daily"]) == 16
+    days = {row["ts"]: (row["complete_hours"], row["expected_hours"], row["peak_kwh"], row["peak_hours"])
+            for row in body["daily"]}
+    assert days["2026-10-11"] == (24, 24, 12, [3, 8, 9])
+    assert days["2026-10-12"] == (24, 24, 0, [])
+    assert days["2026-10-18"] == (23, 24, None, [])
+    assert days["2026-10-19"] == (0, 24, None, [])
+    assert days["2026-10-25"] == (25, 25, 12, [3, 8])
+    assert days["2026-10-26"] == (24, 24, 26, [11])
+
+
+def test_weekday_peaks_recompute_spring_day_for_permitted_meters(client, site_db):
+    site_db.execute(text("""
+        INSERT INTO fact_energy_hourly (source_batch_id, datasource_id, ts, energy_kwh)
+        SELECT 10, 1, ts, CASE WHEN ts = '2025-03-30 08:00' THEN 5 ELSE 0 END
+        FROM generate_series(timestamp '2025-03-29 22:00', timestamp '2025-03-30 20:00', interval '1 hour') AS hours(ts)
+    """))
+    params = {"site_id": 1, "start_date": "2025-03-30", "end_date": "2025-03-30"}
+    def request(**extra):
+        return client.get(PEAKS_PATH, params={**params, **extra})
+
+    def permit(*ids):
+        app.dependency_overrides[verify_api_key] = lambda: AuthenticatedPrincipal(
+            id=1, name="limited", is_superuser=False, allowed_datasource_ids=frozenset(ids))
+
+    permit(1, 2)
+    assert request().json()["daily"] == [
+        {"ts": "2025-03-30", "complete_hours": 0, "expected_hours": 23, "peak_kwh": None, "peak_hours": []}]
+    permit(1, 3, 4)
+    report = request().json()
+    assert report == {"complete_days": 1, "flat_days": 0, "points": [{"weekday": 7, "hour": 11, "count": 1, "days": 1}],
+                      "daily": [{"ts": "2025-03-30", "complete_hours": 23, "expected_hours": 23,
+                                 "peak_kwh": 5, "peak_hours": [11]}]}
+    assert request(datasource_id=[1, 1]).json() == report
+    assert request(datasource_id=[1, 2]).status_code == 404
+    empty = {"complete_days": 0, "flat_days": 0, "points": [], "daily": []}
+    assert request(datasource_id=[3, 4]).json() == empty
+    permit()
+    assert request().json() == empty
+
+
 @pytest.mark.parametrize("params,status", [
     ({"start_date": "2025-10-27"}, 400), ({"end_date": "2026-10-27"}, 400),
     ({"site_id": 0}, 422), ({"datasource_id": -1}, 422),
 ])
-def test_invalid_meter_comparison_requests(client, auth_headers, params, status):
-    assert client.get(COMPARISON_PATH, params={**PARAMS, **params}, headers=auth_headers).status_code == status
+@pytest.mark.parametrize("path", [COMPARISON_PATH, PEAKS_PATH])
+def test_invalid_site_period_reports(client, auth_headers, params, status, path):
+    assert client.get(path, params={**PARAMS, **params}, headers=auth_headers).status_code == status
 
 
 @pytest.mark.parametrize("params,status", [

@@ -1,5 +1,6 @@
 """Energy queries."""
 
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 from shared import (
     FactEnergyHourly, FactEnergyDaily, IngestBatch, SiteEnergyHourRead, SiteEnergyDayRead,
     EnergyMeterComparisonRead, MeterEnergyTotalRead,
+    PeakHoursByWeekdayRead, SitePeakDayRead, WeekdayPeakHourRead,
 )
 
 
@@ -61,6 +63,19 @@ _SITE_READINGS_SQL = """
         -- Older facts identify the meter only through its ingest batch.
         JOIN ingest_batch AS b ON b.batch_id = h.source_batch_id AND b.datasource_id = m.id
         ORDER BY p.ts, m.id, h.ingested_at DESC NULLS LAST, h.energy_id DESC
+    )
+"""
+
+
+_SITE_DAY_BOUNDS_SQL = """
+    days AS (
+        SELECT CAST(:start_date AS date) + n AS day
+        FROM generate_series(0, CAST(:end_date AS date) - CAST(:start_date AS date)) AS dates(n)
+        WHERE EXISTS (SELECT 1 FROM meters)
+    ), day_bounds AS (
+        SELECT day, day::timestamp AT TIME ZONE 'Europe/Nicosia' AS start_ts,
+               (day + 1)::timestamp AT TIME ZONE 'Europe/Nicosia' AS end_ts
+        FROM days
     )
 """
 
@@ -151,14 +166,8 @@ def get_site_daily(
 ) -> tuple[list[SiteEnergyDayRead], int]:
     """Sum observed meter-hours within each Cyprus day, including partially measured days."""
     report_sql = f"""
-        days AS (
-            SELECT CAST(:start_date AS date) + n AS day
-            FROM generate_series(0, CAST(:end_date AS date) - CAST(:start_date AS date)) AS dates(n)
-            WHERE EXISTS (SELECT 1 FROM meters)
-        ), bounds AS (
-            SELECT day, day::timestamp AT TIME ZONE 'Europe/Nicosia' AS start_ts,
-                   (day + 1)::timestamp AT TIME ZONE 'Europe/Nicosia' AS end_ts
-            FROM days ORDER BY day DESC LIMIT :page_size OFFSET :offset
+        {_SITE_DAY_BOUNDS_SQL}, bounds AS (
+            SELECT * FROM day_bounds ORDER BY day DESC LIMIT :page_size OFFSET :offset
         ), slots AS (
             SELECT ts FROM bounds CROSS JOIN LATERAL generate_series(
                 start_ts, least(end_ts - interval '1 hour', CURRENT_TIMESTAMP), interval '1 hour'
@@ -216,6 +225,66 @@ def get_meter_comparison(
         expected_hours=rows[0]["expected_hours"],
         meters=[MeterEnergyTotalRead.model_validate(row) for row in rows if row["datasource_id"] is not None],
     )
+
+
+def get_peak_hours_by_weekday(
+    db: Session,
+    site_id: int,
+    start_date: date,
+    end_date: date,
+    datasource_ids: list[int] | None = None,
+) -> PeakHoursByWeekdayRead:
+    """Find the most frequent daily peak times among fully measured Cyprus days."""
+    report_sql = f"""
+        {_SITE_DAY_BOUNDS_SQL}, slots AS (
+            SELECT ts FROM day_bounds CROSS JOIN LATERAL generate_series(
+                start_ts, least(end_ts - interval '1 hour', CURRENT_TIMESTAMP), interval '1 hour'
+            ) AS hours(ts)
+        ), {_SITE_READINGS_SQL}, hourly AS (
+            SELECT ts AT TIME ZONE 'Europe/Nicosia' AS local_ts, sum(energy_kwh) AS kwh
+            FROM readings GROUP BY ts
+            HAVING count(*) FILTER (WHERE energy_kwh > '-Infinity'::double precision
+                                      AND energy_kwh < 'Infinity'::double precision) = (SELECT count(*) FROM meters)
+        ), ranked AS (
+            SELECT local_ts::date AS day, extract(hour FROM local_ts)::int AS hour, kwh,
+                   max(kwh) OVER (PARTITION BY local_ts::date) AS peak_kwh
+            FROM hourly
+        )
+        SELECT b.day, (extract(epoch FROM b.end_ts - b.start_ts) / 3600)::int AS expected_hours,
+               count(r.kwh) AS complete_hours, max(r.kwh) AS high, min(r.kwh) AS low,
+               array_agg(DISTINCT r.hour ORDER BY r.hour) FILTER (WHERE r.kwh = r.peak_kwh) AS peak_hours
+        FROM day_bounds AS b LEFT JOIN ranked AS r USING (day)
+        GROUP BY b.day, b.start_ts, b.end_ts ORDER BY b.day
+    """
+    rows = _site_energy_rows(db, site_id, start_date, end_date, datasource_ids, report_sql)
+    daily = []
+    counts_by_weekday: dict[int, Counter[int]] = defaultdict(Counter)
+    days_by_weekday: Counter[int] = Counter()
+    complete_days = flat_days = 0
+    for row in rows:
+        complete = row["complete_hours"] == row["expected_hours"]
+        hours = row["peak_hours"] if complete and row["low"] != row["high"] else []
+        daily.append(SitePeakDayRead(
+            ts=row["day"], complete_hours=row["complete_hours"], expected_hours=row["expected_hours"],
+            peak_kwh=row["high"] if complete else None, peak_hours=hours,
+        ))
+        if not complete:
+            continue
+        complete_days += 1
+        if not hours:
+            flat_days += 1
+            continue
+        weekday = row["day"].isoweekday()
+        days_by_weekday[weekday] += 1
+        counts_by_weekday[weekday].update(hours)
+
+    points = []
+    for weekday, counts in sorted(counts_by_weekday.items()):
+        most_frequent = max(counts.values())
+        for hour, count in sorted(counts.items()):
+            if count == most_frequent:
+                points.append(WeekdayPeakHourRead(weekday=weekday, hour=hour, count=count, days=days_by_weekday[weekday]))
+    return PeakHoursByWeekdayRead(complete_days=complete_days, flat_days=flat_days, points=points, daily=daily)
 
 
 @dataclass(frozen=True)
