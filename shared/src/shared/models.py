@@ -868,13 +868,12 @@ class StagingSolarKpi(Base):
 # =============================================================================
 
 class TruckMilkDeliveryImportGroup(Base):
-    """A complete vehicle/date group from an uploaded receipt export."""
+    """Running liter total for the receipts of a vehicle/date group."""
     __tablename__ = "truck_milk_delivery_import_group"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     reception_date: Mapped[date] = mapped_column(Date, nullable=False)
     truck_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     row_count: Mapped[int] = mapped_column(Integer, nullable=False)
     total_cow_milk_liters: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
     __table_args__ = (

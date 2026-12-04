@@ -20,17 +20,15 @@
 <main>
     <h1>Truck milk delivery upload</h1>
     <p>Upload an Excel (.xlsx or .xls) or UTF-8 semicolon CSV receipt export, up to 10 MiB.
-        Only Blue Farm and LK Farm receipts are saved. Cow-milk quantities are stored in liters.</p>
-    <p class="warning">Each file must contain all producers for every vehicle and arrival date in the file.
-        Multiple trips by the same vehicle on the same day are combined. The system cannot verify
-        that a group is complete; incomplete files produce incorrect totals.</p>
+        Every producer's receipt is saved, and cow-milk quantities are stored in liters.</p>
+    <p class="warning">A receipt number that already exists rejects the whole file, so upload each receipt
+        only once. Multiple trips by the same vehicle on the same day are combined. To add a forgotten
+        receipt or remove one, use the <a href="/truck-delivery-form">delivery form</a>.</p>
     <form id="uploadForm">
         <label for="apiKey">Superuser API key</label>
         <input id="apiKey" type="password" autocomplete="off" required>
         <label for="file">Receipt export</label>
         <input id="file" type="file" accept=".csv,.xlsx,.xls" required>
-        <label><input id="complete" type="checkbox" required>
-            I confirm each vehicle/date group contains all producers.</label>
         <button id="submit" type="submit">Upload deliveries</button>
     </form>
     <div id="result" role="status" aria-live="polite"></div>
@@ -44,7 +42,6 @@
         const result = document.getElementById('result');
         const body = new FormData();
         body.append('file', document.getElementById('file').files[0]);
-        body.append('complete_groups', String(document.getElementById('complete').checked));
         button.disabled = true;
         result.className = '';
         result.textContent = 'Uploading and validating…';
@@ -59,7 +56,7 @@
                 const detail = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
                 throw new Error(detail || `HTTP ${response.status}`);
             }
-            result.textContent = `Imported ${data.inserted} receipts; skipped ${data.skipped} identical receipts. ${data.groups} vehicle/date groups processed.`;
+            result.textContent = `Added ${data.inserted} receipts in ${data.groups} vehicle/date groups.`;
         } catch (error) {
             result.className = 'error';
             result.textContent = `Upload failed: ${error.message}`;

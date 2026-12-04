@@ -6,6 +6,7 @@ Uses ConfigDict(from_attributes=True) to auto-convert from ORM objects.
 """
 
 from datetime import datetime, date
+from decimal import Decimal
 from typing import Optional, Any, Literal
 from uuid import UUID
 
@@ -517,6 +518,18 @@ class TruckMilkDeliveryBase(BaseModel):
 
 class TruckMilkDeliveryCreate(TruckMilkDeliveryBase):
     pass
+
+
+class TruckMilkReceiptAdd(BaseModel):
+    """A single receipt, in liters, for any producer."""
+    reception_date: date
+    truck_id: str = Field(..., min_length=1, max_length=64)
+    receipt_number: str = Field(..., min_length=1, max_length=64)
+    producer_name: str = Field(..., min_length=1, max_length=255)
+    cow_milk_liters: Decimal = Field(..., gt=0, max_digits=12, decimal_places=2)
+    silo_number: Optional[int] = Field(None, ge=0, le=3)
+    production_batch_numbers: Optional[str] = None
+    batch_produced_date: Optional[date] = None
 
 
 class TruckMilkDeliveryUpdate(BaseModel):

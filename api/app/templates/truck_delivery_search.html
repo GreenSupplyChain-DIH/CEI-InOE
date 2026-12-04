@@ -34,7 +34,7 @@
 
         .filter-row {
             display: grid;
-            grid-template-columns: 1fr 1fr 1fr auto auto;
+            grid-template-columns: repeat(5, minmax(0, 1fr)) auto auto;
             gap: 14px;
             align-items: flex-end;
         }
@@ -50,7 +50,8 @@
         }
 
         input[type="date"],
-        input[type="text"] {
+        input[type="text"],
+        .filter-row select {
             padding: 9px 12px;
             border: 2px solid #d8e8df;
             border-radius: 8px;
@@ -58,7 +59,7 @@
             background: #fafffe;
             transition: border-color 0.2s, box-shadow 0.2s;
         }
-        input:focus {
+        input:focus, .filter-row select:focus {
             outline: none;
             border-color: #1a6b3c;
             box-shadow: 0 0 0 3px rgba(26,107,60,0.12);
@@ -369,6 +370,14 @@
                 <label for="truckId">Truck / Vehicle No.</label>
                 <input type="text" id="truckId" placeholder="e.g. TRK-001">
             </div>
+            <div class="form-group">
+                <label for="farm">Farm</label>
+                <select id="farm">
+                    <option value="blue" selected>Blue Farm</option>
+                    <option value="lk">LK Farm</option>
+                    <option value="">All producers</option>
+                </select>
+            </div>
             <button class="btn btn-search" id="btnSearch" onclick="search()">Search</button>
             <button class="btn btn-pdf" id="btnPdf" disabled onclick="exportPdf()">⬇ PDF</button>
         </div>
@@ -501,6 +510,7 @@
         const startDate = document.getElementById('startDate').value;
         const endDate   = document.getElementById('endDate').value;
         const truckId   = document.getElementById('truckId').value.trim();
+        const farm      = document.getElementById('farm').value;
 
         if (!apiKey) {
             showMessage('API Key is required.');
@@ -512,13 +522,14 @@
             return;
         }
 
-        currentFilters = { apiKey, startDate, endDate, truckId };
+        currentFilters = { apiKey, startDate, endDate, truckId, farm };
 
         // Build query string
         const params = new URLSearchParams({ page: 1, page_size: 200 });
         if (startDate) params.append('start_date', startDate);
         if (endDate)   params.append('end_date', endDate);
         if (truckId)   params.append('truck_id', truckId);
+        if (farm)      params.append('farm', farm);
 
         document.getElementById('spinnerWrap').classList.add('show');
         document.getElementById('resultsCard').classList.remove('show');
@@ -542,17 +553,20 @@
             const summaryParams = new URLSearchParams();
             if (startDate) summaryParams.append('start_date', startDate);
             if (endDate)   summaryParams.append('end_date', endDate);
+            if (farm)      summaryParams.append('farm', farm);
 
             const summaryResp = await fetch(`/api/v1/truck-deliveries/summary/monthly?${summaryParams}`, {
                 headers: { 'X-API-Key': apiKey },
             });
 
             let monthlySummary = [];
-            if (summaryResp.ok) {
-                monthlySummary = await summaryResp.json();
+            if (!summaryResp.ok) {
+                const err = await summaryResp.json();
+                throw new Error(err.detail || `HTTP ${summaryResp.status}`);
             }
+            monthlySummary = await summaryResp.json();
 
-            renderTable(lastRecords, data.total, { startDate, endDate, truckId });
+            renderTable(lastRecords, data.total, { startDate, endDate, truckId, farm });
             renderMonthlySummary(monthlySummary);
 
         } catch (err) {
@@ -613,6 +627,7 @@
             parts.push(`Period: ${filters.startDate ? fmtDate(filters.startDate) : '—'} → ${filters.endDate ? fmtDate(filters.endDate) : '—'}`);
         }
         if (filters.truckId) parts.push(`Truck: ${filters.truckId}`);
+        if (filters.farm) parts.push(`Farm: ${filters.farm === 'blue' ? 'Blue Farm' : 'LK Farm'}`);
         document.getElementById('printHeader').textContent =
             `CEI-InOE – Truck Milk Delivery Records | Generated: ${new Date().toLocaleString('el-GR')}` +
             (parts.length ? ` | Filters: ${parts.join(', ')}` : '');

@@ -1,10 +1,8 @@
-"""Parse producer receipt exports into complete vehicle/date groups."""
+"""Parse producer receipt exports into vehicle/date groups."""
 from __future__ import annotations
 
 import csv
-import hashlib
 import io
-import json
 import re
 import unicodedata
 from collections import defaultdict
@@ -177,7 +175,6 @@ class Group:
     truck: str
     receipts: tuple[Receipt, ...]
     total: Decimal
-    fingerprint: str
 
 
 def parse_file(filename: str, data: bytes) -> list[Group]:
@@ -230,9 +227,5 @@ def parse_file(filename: str, data: bytes) -> list[Group]:
         group_total = sum((item.liters or Decimal(0) for item in items), Decimal(0))
         if group_total > MAX_QUANTITY:
             raise ImportValidationError(f"{day} / {truck}: group total exceeds the database limit.")
-        canonical = sorted((item.receipt, item.producer_code, normalized(item.producer_name),
-                            str((item.liters or Decimal(0)).quantize(Decimal("0.01"))))
-                           for item in items)
-        fingerprint = hashlib.sha256(json.dumps(canonical, ensure_ascii=False).encode("utf-8")).hexdigest()
-        result.append(Group(day, truck, tuple(items), group_total, fingerprint))
+        result.append(Group(day, truck, tuple(items), group_total))
     return result

@@ -1,99 +1,109 @@
 """Truck milk delivery endpoints."""
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
 from sqlalchemy import func, extract
 from sqlalchemy.exc import IntegrityError
 from datetime import date
-from typing import Optional
+from decimal import Decimal
+from typing import Literal, Optional
 
 from app.db.session import get_db
 from shared.models import TruckMilkDelivery, TruckMilkDeliveryImportGroup
-from app.truck_delivery_import import MAX_FILE_BYTES, ImportValidationError, parse_file
+from app.truck_delivery_import import (
+    FARMS, MAX_FILE_BYTES, MAX_QUANTITY, ImportValidationError, Receipt,
+    normalized, parse_file, vehicle,
+)
 from shared.schemas import (
     TruckMilkDeliveryCreate,
     TruckMilkDeliveryRead,
     TruckMilkDeliveryUpdate,
+    TruckMilkReceiptAdd,
     PaginatedResponse,
 )
 
 router = APIRouter()
 
 
-@router.post("/upload")
-async def upload_deliveries(
-    file: UploadFile = File(...),
-    complete_groups: bool = Form(...),
-    db: Session = Depends(get_db),
-):
-    """Import complete vehicle/date groups from a producer receipt export."""
-    if not complete_groups:
-        raise HTTPException(status_code=400, detail="Confirm that each vehicle/date group is complete.")
-    if not file.filename:
-        raise HTTPException(status_code=400, detail="A filename is required.")
-    content = await file.read(MAX_FILE_BYTES + 1)
-    try:
-        groups = parse_file(file.filename, content)
-    except ImportValidationError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+FARM_NAMES = {normalized(name): name for name in FARMS.values()}
 
-    inserted = 0
-    skipped = 0
-    try:
-        for group in groups:
-            existing_group = db.query(TruckMilkDeliveryImportGroup).filter_by(
-                reception_date=group.day, truck_id=group.truck
-            ).first()
-            if existing_group and existing_group.fingerprint != group.fingerprint:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Conflicting or incomplete group: {group.day} / {group.truck}.",
-                )
-            if not existing_group:
-                existing_group = TruckMilkDeliveryImportGroup(
-                    reception_date=group.day, truck_id=group.truck,
-                    fingerprint=group.fingerprint, row_count=len(group.receipts),
-                    total_cow_milk_liters=group.total,
-                )
-                db.add(existing_group)
-                db.flush()
-                is_new = True
-            else:
-                is_new = False
 
-            for receipt in group.receipts:
-                if not receipt.selected:
-                    continue
-                existing = db.query(TruckMilkDelivery).filter_by(receipt_number=receipt.receipt).first()
-                if existing:
-                    if (not is_new and existing.import_group_id == existing_group.id
-                            and existing.reception_date == group.day
-                            and existing.truck_id == group.truck
-                            and existing.farm_of_origin == receipt.producer_name
-                            and existing.cow_milk_delivered_liters == receipt.liters
-                            and existing.total_cow_milk_in_truck_liters == group.total):
-                        skipped += 1
-                        continue
-                    raise HTTPException(
-                        status_code=409,
-                        detail=f"Row {receipt.line}: receipt {receipt.receipt!r} conflicts with an existing delivery.",
-                    )
-                if not is_new:
-                    raise HTTPException(
-                        status_code=409,
-                        detail=f"Row {receipt.line}: previously imported receipt {receipt.receipt!r} is missing.",
-                    )
-                db.add(TruckMilkDelivery(
-                    reception_date=group.day,
-                    truck_id=group.truck,
-                    receipt_number=receipt.receipt,
-                    farm_of_origin=receipt.producer_name,
-                    cow_milk_delivered_liters=receipt.liters,
-                    total_cow_milk_in_truck_liters=group.total,
-                    import_group_id=existing_group.id,
-                ))
-                inserted += 1
+def farm_names(farm: Literal["blue", "lk"]) -> tuple[str, str]:
+    if farm == "blue":
+        return (FARMS["1000790"], "Blue Farm")
+    return (FARMS["1002725"], "LK Farm")
+
+
+def refresh_total(db: Session, group: TruckMilkDeliveryImportGroup, delta: Decimal) -> None:
+    """Apply a change to the group's liter total and copy it to every receipt in the group."""
+    group.total_cow_milk_liters += delta
+    if group.total_cow_milk_liters > MAX_QUANTITY:
+        raise HTTPException(status_code=422, detail="The vehicle/date group total exceeds the database limit.")
+    db.flush()
+    db.query(TruckMilkDelivery).filter_by(import_group_id=group.id).update(
+        {"total_cow_milk_in_truck_liters": group.total_cow_milk_liters}
+    )
+
+
+def add_receipts(
+    db: Session, day: date, truck: str, receipts: list[Receipt], *,
+    silo_number: Optional[int] = None, production_batch_numbers: Optional[str] = None,
+    batch_produced_date: Optional[date] = None,
+) -> int:
+    """Add receipts from any producer to a vehicle/date group, creating the group if needed."""
+    group = db.query(TruckMilkDeliveryImportGroup).filter_by(
+        reception_date=day, truck_id=truck
+    ).with_for_update().first()
+    if group is None:
+        group = TruckMilkDeliveryImportGroup(
+            reception_date=day, truck_id=truck, row_count=0, total_cow_milk_liters=Decimal(0)
+        )
+        db.add(group)
+        db.flush()
+    added = Decimal(0)
+    for receipt in receipts:
+        if db.query(TruckMilkDelivery).filter_by(receipt_number=receipt.receipt).first():
+            raise HTTPException(status_code=409, detail=f"Receipt {receipt.receipt!r} already exists.")
+        liters = receipt.liters or Decimal(0)
+        added += liters
+        db.add(TruckMilkDelivery(
+            reception_date=day,
+            truck_id=truck,
+            receipt_number=receipt.receipt,
+            farm_of_origin=receipt.producer_name,
+            cow_milk_delivered_liters=liters,
+            total_cow_milk_in_truck_liters=Decimal(0),
+            import_group_id=group.id,
+            silo_number=silo_number,
+            production_batch_numbers=production_batch_numbers,
+            batch_produced_date=batch_produced_date,
+        ))
+    group.row_count += len(receipts)
+    refresh_total(db, group, added)
+    return len(receipts)
+
+
+def remove_receipt(db: Session, delivery: TruckMilkDelivery) -> None:
+    """Remove a liter receipt and subtract its quantity from its group total."""
+    group = db.query(TruckMilkDeliveryImportGroup).filter_by(
+        id=delivery.import_group_id
+    ).with_for_update().one()
+    delivery = db.query(TruckMilkDelivery).filter_by(id=delivery.id).populate_existing().first()
+    if delivery is None:
+        raise HTTPException(status_code=404, detail="Receipt not found.")
+    amount = delivery.cow_milk_delivered_liters or Decimal(0)
+    db.delete(delivery)
+    group.row_count -= 1
+    db.flush()
+    refresh_total(db, group, -amount)
+
+
+def commit_or_409(db: Session, work):
+    """Run work in one transaction; any failure leaves the database unchanged."""
+    try:
+        result = work()
         db.commit()
+        return result
     except HTTPException:
         db.rollback()
         raise
@@ -101,9 +111,56 @@ async def upload_deliveries(
         db.rollback()
         raise HTTPException(
             status_code=409,
-            detail="An upload or receipt conflicts with another transaction; refresh and retry.",
+            detail="A receipt conflicts with another request; refresh and retry.",
         ) from exc
-    return {"inserted": inserted, "skipped": skipped, "groups": len(groups)}
+
+
+@router.post("/upload")
+async def upload_deliveries(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Add the receipts of every producer in an export; any duplicate rejects the whole file."""
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="A filename is required.")
+    content = await file.read(MAX_FILE_BYTES + 1)
+    try:
+        groups = parse_file(file.filename, content)
+    except ImportValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    inserted = commit_or_409(db, lambda: sum(
+        add_receipts(db, group.day, group.truck, list(group.receipts)) for group in groups
+    ))
+    return {"inserted": inserted, "groups": len(groups)}
+
+
+@router.post("/receipts", status_code=201)
+def add_receipt(payload: TruckMilkReceiptAdd, db: Session = Depends(get_db)):
+    """Add a receipt, in liters, for any producer to a vehicle/date group."""
+    truck = vehicle(payload.truck_id)
+    receipt_number = payload.receipt_number.strip()
+    name = " ".join(payload.producer_name.split())
+    name = FARM_NAMES.get(normalized(name), name)
+    if not truck or not receipt_number or not name:
+        raise HTTPException(status_code=422, detail="Vehicle, receipt number and producer are required.")
+    item = Receipt(0, receipt_number, "", name, payload.cow_milk_liters, False)
+    commit_or_409(db, lambda: add_receipts(
+        db, payload.reception_date, truck, [item], silo_number=payload.silo_number,
+        production_batch_numbers=payload.production_batch_numbers,
+        batch_produced_date=payload.batch_produced_date,
+    ))
+    return {"receipt_number": receipt_number}
+
+
+@router.delete("/receipts/{receipt_number:path}", status_code=204)
+def delete_receipt(receipt_number: str, db: Session = Depends(get_db)):
+    """Remove a receipt, updating its vehicle/date group total when applicable."""
+    def work():
+        delivery = db.query(TruckMilkDelivery).filter_by(receipt_number=receipt_number).first()
+        if delivery is None:
+            raise HTTPException(status_code=404, detail="Receipt not found.")
+        if delivery.import_group_id is None:
+            db.delete(delivery)
+        else:
+            remove_receipt(db, delivery)
+    commit_or_409(db, work)
 
 
 @router.post("/", response_model=TruckMilkDeliveryRead, status_code=201)
@@ -133,6 +190,7 @@ def list_deliveries(
     start_date: Optional[date] = Query(None, description="Filter by reception date (from)"),
     end_date: Optional[date] = Query(None, description="Filter by reception date (to)"),
     truck_id: Optional[str] = Query(None, description="Filter by truck identifier"),
+    farm: Optional[Literal["blue", "lk"]] = Query(None, description="Filter by farm"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
     db: Session = Depends(get_db),
@@ -150,6 +208,8 @@ def list_deliveries(
         q = q.filter(TruckMilkDelivery.reception_date <= end_date)
     if truck_id:
         q = q.filter(TruckMilkDelivery.truck_id == truck_id)
+    if farm:
+        q = q.filter(TruckMilkDelivery.farm_of_origin.in_(farm_names(farm)))
 
     total = q.count()
     records = (
@@ -215,6 +275,7 @@ def update_delivery(
 def get_monthly_summary(
     start_date: Optional[date] = Query(None, description="Filter by reception date (from)"),
     end_date: Optional[date] = Query(None, description="Filter by reception date (to)"),
+    farm: Optional[Literal["blue", "lk"]] = Query(None, description="Filter by farm"),
     db: Session = Depends(get_db),
 ):
     """Get farm-delivered cow milk by month, separately in kilograms and liters."""
@@ -237,6 +298,8 @@ def get_monthly_summary(
         q = q.filter(TruckMilkDelivery.reception_date >= start_date)
     if end_date:
         q = q.filter(TruckMilkDelivery.reception_date <= end_date)
+    if farm:
+        q = q.filter(TruckMilkDelivery.farm_of_origin.in_(farm_names(farm)))
     
     q = q.group_by(
         extract('year', TruckMilkDelivery.reception_date),
@@ -266,9 +329,7 @@ def delete_delivery(delivery_id: int, db: Session = Depends(get_db)):
     if not delivery:
         raise HTTPException(status_code=404, detail="Delivery not found")
     if delivery.import_group_id is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="Imported deliveries cannot be deleted individually because they belong to a complete import group.",
-        )
+        commit_or_409(db, lambda: remove_receipt(db, delivery))
+        return
     db.delete(delivery)
     db.commit()
