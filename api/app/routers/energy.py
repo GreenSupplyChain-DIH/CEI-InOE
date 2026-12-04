@@ -13,7 +13,7 @@ from app.auth import AuthenticatedPrincipal, ensure_datasource_access, verify_ap
 
 from shared import (
     EnergyHourlyRead, EnergyDailyAggregateRead, EnergyMeterComparisonRead, PaginatedResponse,
-    PeakHoursByWeekdayRead, EnergyConsumptionTrendsRead, EnergyTrendInterval,
+    PeakHoursByWeekdayRead, EnergyConsumptionTrendsRead, EnergyTrendInterval, HerdEnergyReportRead,
     PaginatedEnergyDailyAggregateResponse, PaginatedSiteEnergyHourlyResponse, PaginatedSiteEnergyDailyResponse,
 )
 
@@ -163,6 +163,25 @@ async def get_consumption_trends(
     """Report total and average daily consumption over fully measured days in each month or season."""
     meter_ids = _site_report_meter_ids(start_date, end_date, datasource_id, principal)
     return energy_queries.get_consumption_trends(db, site_id, start_date, end_date, interval, datasource_ids=meter_ids)
+
+
+@router.get("/herd-production", response_model=HerdEnergyReportRead)
+async def get_energy_vs_herd_production(
+    site_id: int = Query(..., ge=1),
+    start_date: date = Query(..., description="First Cyprus calendar day (inclusive)"),
+    end_date: date = Query(..., description="Last Cyprus calendar day (inclusive)"),
+    dairy_datasource_id: int = Query(..., ge=1, description="Dairy source at the selected site"),
+    datasource_id: list[PositiveInt] | None = Query(None, description="Optional meter IDs; repeat to narrow the selection"),
+    db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(verify_api_key),
+):
+    """Compare daily site consumption with estimated herd production for the paired days."""
+    ensure_datasource_access(principal, dairy_datasource_id)
+    meter_ids = _site_report_meter_ids(start_date, end_date, datasource_id, principal)
+    report = energy_queries.get_energy_vs_herd_production(db, site_id, start_date, end_date, dairy_datasource_id, meter_ids)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Datasource not found")
+    return report
 
 
 @router.get("/daily", response_model=PaginatedEnergyDailyAggregateResponse)

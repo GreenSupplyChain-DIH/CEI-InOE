@@ -262,6 +262,27 @@ class EnergyConsumptionTrendsRead(BaseModel):
     buckets: list[EnergyTrendBucketRead]
 
 
+class HerdEnergyPairRead(BaseModel):
+    ts: date
+    energy_kwh: float
+    estimated_herd_kg: float
+
+
+class ExcludedHerdEnergyDayRead(BaseModel):
+    ts: date
+    complete_hours: int
+    expected_hours: int
+    has_herd_estimate: bool
+
+
+class HerdEnergyReportRead(BaseModel):
+    points: list[HerdEnergyPairRead]
+    excluded_days: list[ExcludedHerdEnergyDayRead]
+    paired_days: int
+    expected_days: int
+    r: Optional[float] = Field(description="Pearson correlation across paired days with at least three pairs and variation in both series.")
+
+
 class EnergyDailyBase(BaseModel):
     """Base schema for daily energy data."""
     ts: date

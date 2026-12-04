@@ -91,6 +91,7 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 | `GET /api/v1/energy/meter-comparison` | Consumption by meter over shared hours in a site and date range |
 | `GET /api/v1/energy/peak-hours-by-weekday` | Most frequent daily peak hours by weekday across the selected meters |
 | `GET /api/v1/energy/consumption-trends` | Monthly or seasonal consumption totals and daily averages for complete site days |
+| `GET /api/v1/energy/herd-production` | Daily pairs of site energy consumption and estimated herd milk production |
 | `GET /api/v1/energy/daily` | Daily energy consumption aggregated from hourly readings for online datasources |
 | `GET /api/v1/energy/latest` | Latest energy reading |
 | `GET /api/v1/energy/stats` | Energy data statistics |
@@ -153,6 +154,13 @@ dates in the bucket. `complete_days` counts dates with finite consumption and
 full meter-hour coverage. `total_kwh` and `average_daily_kwh` cover only these
 complete days. Both are null when there are none. A fully measured zero counts
 towards the average. A site with no accessible energy meters returns no buckets.
+
+`energy/herd-production` accepts the same site, dates and optional meter IDs, plus
+`dairy_datasource_id` for one accessible dairy source at that site. Each point
+pairs a fully measured Cyprus energy day with its `estimated_herd_kg`, including
+measured zeroes. Excluded days report complete and expected hours and whether a
+herd estimate exists. `paired_days` counts points over the `expected_days` in the
+selected period. Pearson `r` is null for fewer than three pairs or a constant series.
 
 The daily energy endpoint returns datasource/day aggregates, including missing
 days, rather than stored daily records. It accepts inclusive date ranges of at

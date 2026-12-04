@@ -17,6 +17,7 @@ DAILY_PATH = "/api/v1/energy/site-daily"
 COMPARISON_PATH = "/api/v1/energy/meter-comparison"
 PEAKS_PATH = "/api/v1/energy/peak-hours-by-weekday"
 TRENDS_PATH = "/api/v1/energy/consumption-trends"
+HERD_PATH = "/api/v1/energy/herd-production"
 PARAMS = {"site_id": 1, "start_date": "2025-10-26", "end_date": "2025-10-26"}
 
 
@@ -361,12 +362,104 @@ def test_consumption_trends_reject_unknown_interval(client, auth_headers):
     assert client.get(TRENDS_PATH, params={**PARAMS, "interval": "weekly"}, headers=auth_headers).status_code == 422
 
 
+@pytest.fixture
+def herd_db(site_db):
+    site_db.execute(text("""
+        INSERT INTO datasource VALUES (73, 1, 'milk', 'online', 'UTC'), (74, 1, 'dairy', 'offline', 'UTC'),
+                                      (75, 2, 'milk', 'online', 'UTC')
+    """))
+    site_db.execute(text("""
+        CREATE TEMP TABLE dairy_production (
+            datasource_id integer, production_date date, day_production_per_cow_kg numeric, number_of_animals integer,
+            PRIMARY KEY (datasource_id, production_date)
+        )
+    """))
+    return site_db
+
+
+def test_herd_report_pairs_complete_days_and_retains_zeroes(client, auth_headers, herd_db):
+    # Three complete pairs, one complete energy day with an unknown herd size, and one partial energy day.
+    herd_db.execute(text("""
+        INSERT INTO dairy_production VALUES
+            (73, '2025-11-03', 20, 2), (73, '2025-11-04', 10, 2), (73, '2025-11-05', 0, 2),
+            (73, '2025-11-06', 10, NULL), (73, '2025-11-07', 10, 2)
+    """))
+    herd_db.execute(text("""
+        INSERT INTO fact_energy_hourly (source_batch_id, datasource_id, ts, energy_kwh)
+        SELECT 10, 1, ts, (ts + interval '2 hours')::date - date '2025-11-03'
+        FROM generate_series(timestamp '2025-11-02 22:00', timestamp '2025-11-07 20:00', interval '1 hour') AS slots(ts)
+    """))
+    params = {"site_id": 1, "dairy_datasource_id": 73, "datasource_id": 1, "start_date": "2025-11-03", "end_date": "2025-11-07"}
+
+    def report(**overrides):
+        response = client.get(HERD_PATH, headers=auth_headers, params={**params, **overrides})
+        assert response.status_code == 200
+        return response.json()
+
+    result = report()
+    assert (result["paired_days"], result["expected_days"], result["r"]) == (3, 5, pytest.approx(-1))
+    assert [(p["ts"], p["energy_kwh"], p["estimated_herd_kg"]) for p in result["points"]] == [
+        ("2025-11-03", 0, 40), ("2025-11-04", 24, 20), ("2025-11-05", 48, 0)
+    ]
+    assert result["excluded_days"] == [
+        {"ts": "2025-11-06", "complete_hours": 24, "expected_hours": 24, "has_herd_estimate": False},
+        {"ts": "2025-11-07", "complete_hours": 23, "expected_hours": 24, "has_herd_estimate": True},
+    ]
+    assert report(end_date="2025-11-04")["r"] is None
+    no_milk = report(dairy_datasource_id=74)
+    assert (no_milk["points"], no_milk["paired_days"], no_milk["expected_days"], no_milk["r"]) == ([], 0, 5, None)
+    herd_db.execute(text("UPDATE fact_energy_hourly SET energy_kwh = 0.1"))
+    assert report()["r"] is None
+    herd_db.execute(text("UPDATE fact_energy_hourly SET energy_kwh = EXTRACT(DAY FROM ts)"))
+    herd_db.execute(text("UPDATE dairy_production SET day_production_per_cow_kg = 0.1"))
+    assert report()["r"] is None
+
+
+def test_herd_report_scopes_both_sources_and_counts_both_autumn_hours(client, herd_db):
+    herd_db.execute(text("INSERT INTO dairy_production VALUES (73, '2024-10-27', 10, 2), (75, '2024-10-27', 50, 2)"))
+    herd_db.execute(text("""
+        INSERT INTO fact_energy_hourly (source_batch_id, datasource_id, ts, energy_kwh)
+        SELECT batch_id, id, ts, 1
+        FROM generate_series(timestamp '2024-10-26 21:00', timestamp '2024-10-27 21:00', interval '1 hour') AS slots(ts)
+        CROSS JOIN (VALUES (10, 1), (20, 2)) AS meters(batch_id, id)
+        WHERE id = 1 OR ts <> timestamp '2024-10-27 01:00'
+    """))
+    params = {"site_id": 1, "dairy_datasource_id": 73, "start_date": "2024-10-27", "end_date": "2024-10-27"}
+
+    def permit(*ids):
+        app.dependency_overrides[verify_api_key] = lambda: AuthenticatedPrincipal(
+            id=1, name="limited", is_superuser=False, allowed_datasource_ids=frozenset(ids))
+
+    def request(**overrides):
+        return client.get(HERD_PATH, params={**params, **overrides})
+
+    permit(1, 2, 73)
+    partial = request().json()
+    assert partial == {"points": [], "paired_days": 0, "expected_days": 1, "r": None, "excluded_days": [
+        {"ts": "2024-10-27", "complete_hours": 24, "expected_hours": 25, "has_herd_estimate": True}
+    ]}
+    one_meter = request(datasource_id=[1, 1]).json()
+    assert one_meter["points"] == [{"ts": "2024-10-27", "energy_kwh": 25, "estimated_herd_kg": 20}]
+    permit(1, 73, 75)
+    assert request().json() == one_meter
+    assert request(datasource_id=2).status_code == 404
+    assert request(dairy_datasource_id=1).status_code == 404
+    assert request(dairy_datasource_id=75).status_code == 404
+    permit(1, 2)
+    assert request().status_code == 404
+    permit(73)
+    empty = request().json()
+    assert empty["paired_days"] == 0 and empty["excluded_days"][0]["complete_hours"] == 0
+
+
 @pytest.mark.parametrize("params,status", [
     ({"start_date": "2025-10-27"}, 400), ({"end_date": "2026-10-27"}, 400),
     ({"site_id": 0}, 422), ({"datasource_id": -1}, 422),
 ])
-@pytest.mark.parametrize("path", [COMPARISON_PATH, PEAKS_PATH, TRENDS_PATH])
+@pytest.mark.parametrize("path", [COMPARISON_PATH, PEAKS_PATH, TRENDS_PATH, HERD_PATH])
 def test_invalid_site_period_reports(client, auth_headers, params, status, path):
+    if path == HERD_PATH:
+        params = {"dairy_datasource_id": 73, **params}
     assert client.get(path, params={**PARAMS, **params}, headers=auth_headers).status_code == status
 
 

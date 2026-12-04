@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from statistics import correlation
 from sqlalchemy import RowMapping, bindparam, func, text
 from sqlalchemy.orm import Session
 
@@ -11,6 +12,7 @@ from shared import (
     FactEnergyHourly, FactEnergyDaily, IngestBatch, SiteEnergyHourRead, SiteEnergyDayRead,
     EnergyMeterComparisonRead, MeterEnergyTotalRead, EnergyConsumptionTrendsRead, EnergyTrendBucketRead, EnergyTrendInterval,
     PeakHoursByWeekdayRead, SitePeakDayRead, WeekdayPeakHourRead,
+    DairyProduction, Datasource, HerdEnergyReportRead, HerdEnergyPairRead, ExcludedHerdEnergyDayRead,
 )
 
 
@@ -67,15 +69,30 @@ _SITE_READINGS_SQL = """
 """
 
 
-_SITE_DAY_BOUNDS_SQL = """
+_CALENDAR_BOUNDS_SQL = """
     days AS (
         SELECT CAST(:start_date AS date) + n AS day
         FROM generate_series(0, CAST(:end_date AS date) - CAST(:start_date AS date)) AS dates(n)
-        WHERE EXISTS (SELECT 1 FROM meters)
+        {day_filter}
     ), day_bounds AS (
         SELECT day, day::timestamp AT TIME ZONE 'Europe/Nicosia' AS start_ts,
                (day + 1)::timestamp AT TIME ZONE 'Europe/Nicosia' AS end_ts
         FROM days
+    )
+"""
+
+_SITE_DAY_BOUNDS_SQL = _CALENDAR_BOUNDS_SQL.format(day_filter="WHERE EXISTS (SELECT 1 FROM meters)")
+
+_COMPLETE_SITE_HOURS_SQL = f"""
+    slots AS (
+        SELECT ts FROM day_bounds CROSS JOIN LATERAL generate_series(
+            start_ts, least(end_ts - interval '1 hour', CURRENT_TIMESTAMP), interval '1 hour'
+        ) AS hours(ts)
+    ), {_SITE_READINGS_SQL}, hourly AS (
+        SELECT ts AT TIME ZONE 'Europe/Nicosia' AS local_ts, sum(energy_kwh) AS kwh
+        FROM readings GROUP BY ts
+        HAVING count(*) FILTER (WHERE energy_kwh > '-Infinity'::double precision
+                                  AND energy_kwh < 'Infinity'::double precision) = (SELECT count(*) FROM meters)
     )
 """
 
@@ -277,16 +294,7 @@ def get_peak_hours_by_weekday(
 ) -> PeakHoursByWeekdayRead:
     """Find the most frequent daily peak times among fully measured Cyprus days."""
     report_sql = f"""
-        {_SITE_DAY_BOUNDS_SQL}, slots AS (
-            SELECT ts FROM day_bounds CROSS JOIN LATERAL generate_series(
-                start_ts, least(end_ts - interval '1 hour', CURRENT_TIMESTAMP), interval '1 hour'
-            ) AS hours(ts)
-        ), {_SITE_READINGS_SQL}, hourly AS (
-            SELECT ts AT TIME ZONE 'Europe/Nicosia' AS local_ts, sum(energy_kwh) AS kwh
-            FROM readings GROUP BY ts
-            HAVING count(*) FILTER (WHERE energy_kwh > '-Infinity'::double precision
-                                      AND energy_kwh < 'Infinity'::double precision) = (SELECT count(*) FROM meters)
-        ), ranked AS (
+        {_SITE_DAY_BOUNDS_SQL}, {_COMPLETE_SITE_HOURS_SQL}, ranked AS (
             SELECT local_ts::date AS day, extract(hour FROM local_ts)::int AS hour, kwh,
                    max(kwh) OVER (PARTITION BY local_ts::date) AS peak_kwh
             FROM hourly
@@ -326,6 +334,56 @@ def get_peak_hours_by_weekday(
             if count == most_frequent:
                 points.append(WeekdayPeakHourRead(weekday=weekday, hour=hour, count=count, days=days_by_weekday[weekday]))
     return PeakHoursByWeekdayRead(complete_days=complete_days, flat_days=flat_days, points=points, daily=daily)
+
+
+def get_energy_vs_herd_production(
+    db: Session, site_id: int, start_date: date, end_date: date, dairy_datasource_id: int,
+    datasource_ids: list[int] | None = None,
+) -> HerdEnergyReportRead | None:
+    """Pair complete Cyprus energy days with the selected dairy source's daily herd estimates."""
+    # Keep a permitted dairy source with no records distinct from a source outside this site.
+    dairy_rows = (
+        db.query(DairyProduction.production_date, DairyProduction.estimated_herd_kg)
+        .select_from(Datasource)
+        .outerjoin(DairyProduction, (DairyProduction.datasource_id == Datasource.id)
+                   & DairyProduction.production_date.between(start_date, end_date))
+        .filter(Datasource.id == dairy_datasource_id, Datasource.site_id == site_id,
+                Datasource.data_type.in_(("milk", "dairy")))
+        .all()
+    )
+    if not dairy_rows:
+        return None
+    estimates = dict(dairy_rows)
+
+    report_sql = f"""
+        {_CALENDAR_BOUNDS_SQL.format(day_filter="")}, {_COMPLETE_SITE_HOURS_SQL}
+        SELECT b.day, (extract(epoch FROM b.end_ts - b.start_ts) / 3600)::int AS expected_hours,
+               count(h.kwh) AS complete_hours, sum(h.kwh) AS energy_kwh
+        FROM day_bounds AS b LEFT JOIN hourly AS h ON h.local_ts::date = b.day
+        GROUP BY b.day, b.start_ts, b.end_ts ORDER BY b.day
+    """
+    rows = _site_energy_rows(db, site_id, start_date, end_date, datasource_ids, report_sql)
+    points, excluded = [], []
+    for row in rows:
+        day = row["day"]
+        estimate = estimates.get(day)
+        if row["complete_hours"] == row["expected_hours"] and estimate is not None:
+            points.append(HerdEnergyPairRead(ts=day, energy_kwh=row["energy_kwh"], estimated_herd_kg=estimate))
+        else:
+            excluded.append(ExcludedHerdEnergyDayRead(
+                ts=day, complete_hours=row["complete_hours"], expected_hours=row["expected_hours"],
+                has_herd_estimate=estimate is not None,
+            ))
+
+    r = None
+    if len(points) >= 3:
+        energy = [point.energy_kwh for point in points]
+        herd = [point.estimated_herd_kg for point in points]
+        if min(energy) < max(energy) and min(herd) < max(herd):
+            r = correlation(energy, herd)
+    return HerdEnergyReportRead(
+        points=points, excluded_days=excluded, paired_days=len(points), expected_days=len(rows), r=r,
+    )
 
 
 @dataclass(frozen=True)
