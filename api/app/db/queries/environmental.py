@@ -54,13 +54,17 @@ def get_daily(
     datasource_id: int,
     page: int = 1,
     page_size: int = 100,
+    *,
+    site_id: int | None = None,
 ) -> tuple[list[EnvironmentalDailyAggregateRead], int]:
     """Summarize readings from one sensor, including days with no readings."""
     source = db.query(Datasource.id).filter(
         Datasource.id == datasource_id,
         Datasource.data_type.in_(("weather", "environmental")),
-    ).first()
-    if source is None:
+    )
+    if site_id is not None:
+        source = source.filter(Datasource.site_id == site_id)
+    if source.first() is None:
         return [], 0
 
     total = (end_date - start_date).days + 1

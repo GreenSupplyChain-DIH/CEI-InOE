@@ -423,6 +423,22 @@ class DairyDailyRead(DairyProductionRead):
         return value if value is not None and isfinite(value) else None
 
 
+class MilkYieldThiPairRead(BaseModel):
+    ts: date
+    day_production_per_cow_kg: float
+    avg_thi: float
+    thi_observed_hours: int
+    expected_hours: int
+
+
+class MilkYieldThiReportRead(BaseModel):
+    points: list[MilkYieldThiPairRead]
+    paired_days: int
+    expected_days: int
+    partial_thi_days: int
+    r: Optional[float]
+
+
 class DairyProductionMonthlySummary(BaseModel):
     """Monthly summary of dairy production."""
     month: date

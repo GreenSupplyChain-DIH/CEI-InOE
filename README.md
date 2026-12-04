@@ -103,6 +103,7 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 | `GET /api/v1/forecast/history` | Forecast records filtered by valid-time window |
 | `GET /api/v1/dairy/daily` | Daily dairy production records with estimated herd output. `estimated_herd_kg` multiplies daily kg per cow by the animal count for that record. Missing or invalid inputs yield null. A valid zero yields 0. |
 | `GET /api/v1/dairy/latest` | Latest dairy production record |
+| `GET /api/v1/dairy/yield-vs-thi` | Milk yield per cow paired with daily mean THI, including THI coverage and Pearson r |
 | `GET /api/v1/dairy/stats` | Dairy statistics |
 | `GET /api/v1/datasources` | List datasources (devices, files, APIs) |
 | `GET /api/v1/datasources/{id}` | Datasource by ID |
@@ -162,6 +163,13 @@ pairs a fully measured Cyprus energy day with its `estimated_herd_kg`, including
 measured zeroes. Excluded days report complete and expected hours and whether a
 herd estimate exists. `paired_days` counts points over the `expected_days` in the
 selected period. Pearson `r` is null for fewer than three pairs or a constant series.
+
+`dairy/yield-vs-thi` accepts `site_id`, `dairy_datasource_id`,
+`environmental_datasource_id`, `start_date` and `end_date` (1–366 Cyprus calendar
+days, inclusive). Each point pairs the recorded kg per cow with the same day's
+mean THI from `environmental/daily`. Both values must be present. Days with
+partial THI coverage count towards `paired_days` and are counted separately in
+`partial_thi_days`. Pearson `r` uses the unrounded pairs and the same three-pair rule.
 
 The daily energy endpoint returns datasource/day aggregates, including missing
 days, rather than stored daily records. It accepts inclusive date ranges of at

@@ -9,7 +9,7 @@ from app.db.queries import dairy as dairy_queries
 from app.config import settings
 from app.auth import AuthenticatedPrincipal, ensure_datasource_access, verify_api_key
 
-from shared import DairyProductionRead, PaginatedDairyDailyResponse
+from shared import DairyProductionRead, MilkYieldThiReportRead, PaginatedDairyDailyResponse
 
 router = APIRouter()
 
@@ -58,6 +58,29 @@ async def get_dairy_production(
         page_size=page_size,
         total_pages=(total + page_size - 1) // page_size
     )
+
+
+@router.get("/yield-vs-thi", response_model=MilkYieldThiReportRead)
+async def get_milk_yield_vs_thi(
+    site_id: int = Query(..., ge=1),
+    start_date: date = Query(..., description="First Cyprus calendar day (inclusive)"),
+    end_date: date = Query(..., description="Last Cyprus calendar day (inclusive)"),
+    dairy_datasource_id: int = Query(..., ge=1, description="Dairy source at the selected site"),
+    environmental_datasource_id: int = Query(..., ge=1, description="Environmental sensor at the selected site"),
+    db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(verify_api_key),
+):
+    """Compare milk yield per cow with daily mean THI and report Pearson r across paired days."""
+    ensure_datasource_access(principal, dairy_datasource_id)
+    ensure_datasource_access(principal, environmental_datasource_id)
+    if start_date > end_date or (end_date - start_date).days >= 366:
+        raise HTTPException(status_code=400, detail="Select a date range of 1 to 366 days")
+    report = dairy_queries.get_milk_yield_vs_thi(
+        db, site_id, start_date, end_date, dairy_datasource_id, environmental_datasource_id,
+    )
+    if report is None:
+        raise HTTPException(status_code=404, detail="Datasource not found")
+    return report
 
 
 @router.get("/latest", response_model=DairyProductionRead)

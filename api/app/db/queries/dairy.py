@@ -1,10 +1,13 @@
 """Dairy production queries."""
 
 from datetime import date
+from math import isfinite
 from sqlalchemy import func
 from sqlalchemy.orm import Session, undefer
 
-from shared import DairyProduction
+from app.db.queries import environmental
+from app.db.queries.correlations import pearson_r
+from shared import DairyProduction, Datasource, MilkYieldThiPairRead, MilkYieldThiReportRead
 
 
 def get_production(
@@ -41,6 +44,47 @@ def get_production(
         .all()
     
     return records, total
+
+
+def get_milk_yield_vs_thi(
+    db: Session, site_id: int, start_date: date, end_date: date,
+    dairy_datasource_id: int, environmental_datasource_id: int,
+) -> MilkYieldThiReportRead | None:
+    """Pair recorded yield per cow with the sensor's mean THI for the same Cyprus day."""
+    dairy_rows = (
+        db.query(DairyProduction.production_date, DairyProduction.day_production_per_cow_kg)
+        .select_from(Datasource)
+        .outerjoin(DairyProduction, (DairyProduction.datasource_id == Datasource.id)
+                   & DairyProduction.production_date.between(start_date, end_date))
+        .filter(Datasource.id == dairy_datasource_id, Datasource.site_id == site_id,
+                Datasource.data_type.in_(("milk", "dairy")))
+        .all()
+    )
+    if not dairy_rows:
+        return None
+    milk_by_day = dict(dairy_rows)
+
+    daily, expected_days = environmental.get_daily(
+        db, start_date, end_date, environmental_datasource_id,
+        page_size=(end_date - start_date).days + 1, site_id=site_id,
+    )
+    if not expected_days:
+        return None
+
+    points = []
+    for day in reversed(daily):
+        milk = milk_by_day.get(day.ts)
+        if milk is None or not isfinite(milk) or day.avg_thi is None or not isfinite(day.avg_thi):
+            continue
+        points.append(MilkYieldThiPairRead(
+            ts=day.ts, day_production_per_cow_kg=milk, avg_thi=day.avg_thi,
+            thi_observed_hours=day.thi_observed_hours, expected_hours=day.expected_hours,
+        ))
+    return MilkYieldThiReportRead(
+        points=points, paired_days=len(points), expected_days=expected_days,
+        partial_thi_days=sum(p.thi_observed_hours < p.expected_hours for p in points),
+        r=pearson_r([p.avg_thi for p in points], [p.day_production_per_cow_kg for p in points]),
+    )
 
 
 def get_latest(db: Session, datasource_id: int | None = None) -> DairyProduction | None:

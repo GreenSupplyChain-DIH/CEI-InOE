@@ -4,10 +4,10 @@ from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from statistics import correlation
 from sqlalchemy import RowMapping, bindparam, func, text
 from sqlalchemy.orm import Session
 
+from app.db.queries.correlations import pearson_r
 from shared import (
     FactEnergyHourly, FactEnergyDaily, IngestBatch, SiteEnergyHourRead, SiteEnergyDayRead,
     EnergyMeterComparisonRead, MeterEnergyTotalRead, EnergyConsumptionTrendsRead, EnergyTrendBucketRead, EnergyTrendInterval,
@@ -375,14 +375,9 @@ def get_energy_vs_herd_production(
                 has_herd_estimate=estimate is not None,
             ))
 
-    r = None
-    if len(points) >= 3:
-        energy = [point.energy_kwh for point in points]
-        herd = [point.estimated_herd_kg for point in points]
-        if min(energy) < max(energy) and min(herd) < max(herd):
-            r = correlation(energy, herd)
     return HerdEnergyReportRead(
-        points=points, excluded_days=excluded, paired_days=len(points), expected_days=len(rows), r=r,
+        points=points, excluded_days=excluded, paired_days=len(points), expected_days=len(rows),
+        r=pearson_r([point.energy_kwh for point in points], [point.estimated_herd_kg for point in points]),
     )
 
 
