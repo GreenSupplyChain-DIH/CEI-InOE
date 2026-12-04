@@ -1,11 +1,15 @@
 """Energy queries."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from sqlalchemy import RowMapping, bindparam, func, text
 from sqlalchemy.orm import Session
 
-from shared import FactEnergyHourly, FactEnergyDaily, IngestBatch, SiteEnergyHourRead, SiteEnergyDayRead
+from shared import (
+    FactEnergyHourly, FactEnergyDaily, IngestBatch, SiteEnergyHourRead, SiteEnergyDayRead,
+    EnergyMeterComparisonRead, MeterEnergyTotalRead,
+)
 
 
 def get_hourly(
@@ -46,7 +50,7 @@ def get_hourly(
     return records, total
 
 
-# Both reports use the same elapsed hour slots and the same winning meter reading.
+# Site energy reports use the same elapsed hour slots and the same winning meter reading.
 _SITE_READINGS_SQL = """
     readings AS (
         SELECT DISTINCT ON (p.ts, m.id) p.ts, m.id, h.energy_kwh
@@ -61,6 +65,30 @@ _SITE_READINGS_SQL = """
 """
 
 
+def _site_energy_rows(
+    db: Session,
+    site_id: int,
+    start_date: date,
+    end_date: date,
+    datasource_ids: list[int] | None,
+    report_sql: str,
+    **pagination: int,
+) -> Sequence[RowMapping]:
+    meter_filter = "AND id IN :datasource_ids" if datasource_ids is not None else ""
+    query = text(f"""
+        WITH meters AS (
+            SELECT id, coalesce(timezone, 'UTC') AS zone
+            FROM datasource
+            WHERE site_id = :site_id AND data_type = 'energy' {meter_filter}
+        ), {report_sql}
+    """)
+    params = {"site_id": site_id, "start_date": start_date, "end_date": end_date, **pagination}
+    if datasource_ids is not None:
+        query = query.bindparams(bindparam("datasource_ids", expanding=True))
+        params["datasource_ids"] = datasource_ids
+    return db.execute(query, params).mappings().all()
+
+
 def _site_energy_page(
     db: Session,
     site_id: int,
@@ -73,20 +101,8 @@ def _site_energy_page(
 ) -> tuple[list[RowMapping], int]:
     if datasource_ids == []:
         return [], 0
-    meter_filter = "AND id IN :datasource_ids" if datasource_ids is not None else ""
-    query = text(f"""
-        WITH meters AS (
-            SELECT id, coalesce(timezone, 'UTC') AS zone
-            FROM datasource
-            WHERE site_id = :site_id AND data_type = 'energy' {meter_filter}
-        ), {report_sql}
-    """)
-    params = {"site_id": site_id, "start_date": start_date, "end_date": end_date,
-              "page_size": page_size, "offset": (page - 1) * page_size}
-    if datasource_ids is not None:
-        query = query.bindparams(bindparam("datasource_ids", expanding=True))
-        params["datasource_ids"] = datasource_ids
-    rows = db.execute(query, params).mappings().all()
+    rows = _site_energy_rows(db, site_id, start_date, end_date, datasource_ids, report_sql,
+                             page_size=page_size, offset=(page - 1) * page_size)
     return [row for row in rows if row["ts"] is not None], rows[0]["total"]
 
 
@@ -162,6 +178,44 @@ def get_site_daily(
     """
     rows, total = _site_energy_page(db, site_id, start_date, end_date, datasource_ids, page, page_size, report_sql)
     return [SiteEnergyDayRead.model_validate(row) for row in rows], total
+
+
+def get_meter_comparison(
+    db: Session,
+    site_id: int,
+    start_date: date,
+    end_date: date,
+    datasource_ids: list[int] | None = None,
+) -> EnergyMeterComparisonRead:
+    """Compare permitted meters using only hours with a valid reading from every meter."""
+    report_sql = f"""
+        bounds AS (
+            SELECT CAST(:start_date AS timestamp) AT TIME ZONE 'Europe/Nicosia' AS start_ts,
+                   (CAST(:end_date AS date) + 1)::timestamp AT TIME ZONE 'Europe/Nicosia' AS end_ts
+        ), slots AS (
+            SELECT ts FROM bounds CROSS JOIN LATERAL generate_series(
+                start_ts, least(end_ts - interval '1 hour', CURRENT_TIMESTAMP), interval '1 hour'
+            ) AS hours(ts)
+        ), {_SITE_READINGS_SQL}, shared_hours AS (
+            SELECT ts FROM readings
+            WHERE energy_kwh >= 0 AND energy_kwh < 'Infinity'::double precision
+            GROUP BY ts HAVING count(*) = (SELECT count(*) FROM meters)
+        ), meter_totals AS (
+            SELECT id, sum(energy_kwh) AS energy_kwh
+            FROM readings JOIN shared_hours USING (ts) GROUP BY id
+        )
+        SELECT m.id AS datasource_id, t.energy_kwh, (SELECT count(*) FROM shared_hours) AS shared_hours,
+               CAST(extract(epoch FROM b.end_ts - b.start_ts) / 3600 AS int) AS expected_hours
+        FROM bounds AS b LEFT JOIN meters AS m ON true
+        LEFT JOIN meter_totals AS t ON t.id = m.id
+        ORDER BY m.id
+    """
+    rows = _site_energy_rows(db, site_id, start_date, end_date, datasource_ids, report_sql)
+    return EnergyMeterComparisonRead(
+        shared_hours=rows[0]["shared_hours"],
+        expected_hours=rows[0]["expected_hours"],
+        meters=[MeterEnergyTotalRead.model_validate(row) for row in rows if row["datasource_id"] is not None],
+    )
 
 
 @dataclass(frozen=True)

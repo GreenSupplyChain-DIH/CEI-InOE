@@ -1,4 +1,4 @@
-"""Route and PostgreSQL tests for hourly site energy and its daily rollup."""
+"""Route and PostgreSQL tests for site energy reports."""
 
 import os
 from datetime import datetime, timezone
@@ -14,6 +14,7 @@ from app.main import app
 
 PATH = "/api/v1/energy/site-hourly"
 DAILY_PATH = "/api/v1/energy/site-daily"
+COMPARISON_PATH = "/api/v1/energy/meter-comparison"
 PARAMS = {"site_id": 1, "start_date": "2025-10-26", "end_date": "2025-10-26"}
 
 
@@ -163,6 +164,68 @@ def test_site_daily_scopes_energy_and_expected_meter_hours_to_permitted_meters(c
     assert request(site_id=999).json()["data"] == []
     app.dependency_overrides[verify_api_key] = lambda: AuthenticatedPrincipal(id=2, name="none", is_superuser=False)
     assert request().json()["total"] == 0
+
+
+def test_meter_comparison_uses_only_shared_valid_hours_and_keeps_repeated_hour(client, auth_headers, site_db):
+    site_db.execute(text("""
+        INSERT INTO fact_energy_hourly (source_batch_id, datasource_id, ts, energy_kwh, ingested_at) VALUES
+            (20, 2, '2025-10-26 01:00', 0, NULL),
+            (10, 1, '2025-10-26 03:00', 9, '2025-10-26 04:00Z'),
+            (11, 1, '2025-10-26 03:00', -1, '2025-10-26 05:00Z'),
+            (10, 1, '2025-10-26 04:00', 1, NULL),
+            (20, 2, '2025-10-26 04:00', 'NaN', NULL),
+            (10, 1, '2025-10-26 05:00', 30, NULL)
+    """))
+    response = client.get(COMPARISON_PATH, headers=auth_headers, params={**PARAMS, "end_date": "2025-10-27"})
+    assert response.status_code == 200
+    assert response.json() == {
+        "shared_hours": 2, "expected_hours": 49,
+        "meters": [{"datasource_id": 1, "energy_kwh": 3}, {"datasource_id": 2, "energy_kwh": 4}],
+    }
+
+
+def test_meter_comparison_distinguishes_missing_hours_from_measured_zero(client, auth_headers, site_db):
+    params = {**PARAMS, "start_date": "2025-03-30", "end_date": "2025-03-30"}
+
+    def compare():
+        response = client.get(COMPARISON_PATH, headers=auth_headers, params=params)
+        assert response.status_code == 200
+        return response.json()
+
+    assert compare() == {"shared_hours": 0, "expected_hours": 23, "meters": [
+        {"datasource_id": 1, "energy_kwh": None}, {"datasource_id": 2, "energy_kwh": None}]}
+    site_db.execute(text("""
+        INSERT INTO fact_energy_hourly (source_batch_id, datasource_id, ts, energy_kwh) VALUES
+            (10, 1, '2025-03-29 22:00', 0), (20, 2, '2025-03-29 22:00', 0)
+    """))
+    assert compare() == {"shared_hours": 1, "expected_hours": 23, "meters": [
+        {"datasource_id": 1, "energy_kwh": 0}, {"datasource_id": 2, "energy_kwh": 0}]}
+
+
+def test_meter_comparison_recomputes_common_hours_for_accessible_meters(client, site_db):
+    app.dependency_overrides[verify_api_key] = lambda: AuthenticatedPrincipal(
+        id=1, name="limited", is_superuser=False, allowed_datasource_ids=frozenset({2, 3, 4})
+    )
+
+    def request(**params):
+        return client.get(COMPARISON_PATH, params={**PARAMS, **params})
+
+    result = {"shared_hours": 2, "expected_hours": 25, "meters": [{"datasource_id": 2, "energy_kwh": 6.5}]}
+    assert request().json() == result
+    assert request(datasource_id=[2, 2]).json() == result
+    assert request(datasource_id=[1, 2]).status_code == 404
+    empty = {"shared_hours": 0, "expected_hours": 25, "meters": []}
+    assert request(datasource_id=[3, 4]).json() == empty
+    app.dependency_overrides[verify_api_key] = lambda: AuthenticatedPrincipal(id=2, name="none", is_superuser=False)
+    assert request().json() == empty
+
+
+@pytest.mark.parametrize("params,status", [
+    ({"start_date": "2025-10-27"}, 400), ({"end_date": "2026-10-27"}, 400),
+    ({"site_id": 0}, 422), ({"datasource_id": -1}, 422),
+])
+def test_invalid_meter_comparison_requests(client, auth_headers, params, status):
+    assert client.get(COMPARISON_PATH, params={**PARAMS, **params}, headers=auth_headers).status_code == status
 
 
 @pytest.mark.parametrize("params,status", [

@@ -12,7 +12,7 @@ from app.config import settings
 from app.auth import AuthenticatedPrincipal, ensure_datasource_access, verify_api_key
 
 from shared import (
-    EnergyHourlyRead, EnergyDailyAggregateRead, PaginatedResponse,
+    EnergyHourlyRead, EnergyDailyAggregateRead, EnergyMeterComparisonRead, PaginatedResponse,
     PaginatedEnergyDailyAggregateResponse, PaginatedSiteEnergyHourlyResponse, PaginatedSiteEnergyDailyResponse,
 )
 
@@ -119,6 +119,20 @@ async def get_site_daily_energy(
         data=records, total=total, page=page, page_size=page_size,
         total_pages=(total + page_size - 1) // page_size,
     )
+
+
+@router.get("/meter-comparison", response_model=EnergyMeterComparisonRead)
+async def get_meter_comparison(
+    site_id: int = Query(..., ge=1),
+    start_date: date = Query(..., description="First Cyprus calendar day (inclusive)"),
+    end_date: date = Query(..., description="Last Cyprus calendar day (inclusive)"),
+    datasource_id: list[PositiveInt] | None = Query(None, description="Optional meter IDs; repeat to narrow the selection"),
+    db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(verify_api_key),
+):
+    """Return each permitted meter's consumption over the shared hours in the selected period."""
+    meter_ids = _site_report_meter_ids(start_date, end_date, datasource_id, principal)
+    return energy_queries.get_meter_comparison(db, site_id, start_date, end_date, datasource_ids=meter_ids)
 
 
 @router.get("/daily", response_model=PaginatedEnergyDailyAggregateResponse)

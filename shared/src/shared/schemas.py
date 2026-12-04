@@ -207,6 +207,18 @@ class SiteEnergyDayRead(BaseModel):
     expected_meter_hours: int
 
 
+class MeterEnergyTotalRead(BaseModel):
+    datasource_id: int
+    energy_kwh: Optional[float]
+
+
+class EnergyMeterComparisonRead(BaseModel):
+    """Meter totals over the same set of measured Cyprus hours."""
+    shared_hours: int
+    expected_hours: int
+    meters: list[MeterEnergyTotalRead]
+
+
 class EnergyDailyBase(BaseModel):
     """Base schema for daily energy data."""
     ts: date

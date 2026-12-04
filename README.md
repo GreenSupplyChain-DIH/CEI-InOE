@@ -88,6 +88,7 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 | `GET /api/v1/energy/hourly` | Hourly energy consumption |
 | `GET /api/v1/energy/site-hourly` | Hourly consumption and meter coverage for one site |
 | `GET /api/v1/energy/site-daily` | Daily consumption and meter-hour coverage for one site |
+| `GET /api/v1/energy/meter-comparison` | Consumption by meter over shared hours in a site and date range |
 | `GET /api/v1/energy/daily` | Daily energy consumption aggregated from hourly readings for online datasources |
 | `GET /api/v1/energy/latest` | Latest energy reading |
 | `GET /api/v1/energy/stats` | Energy data statistics |
@@ -125,6 +126,13 @@ meter-hours, or null if none were recorded. `expected_meter_hours` is the number
 of accessible meters times the length of that day (23, 24 or 25 hours), including
 for the current day. For complete-day trends, include only rows where
 `observed_meter_hours == expected_meter_hours`. A fully measured zero counts.
+
+For `energy/meter-comparison`, use the same site, dates and optional meter IDs.
+An hour counts toward `shared_hours` only when every selected energy meter has
+a finite, non-negative reading for it. `expected_hours` counts all hours between
+the two Cyprus day boundaries. Each entry in `meters` gives its `datasource_id`
+and `energy_kwh` summed over the shared hours. If none are shared, the totals
+are null. A measured zero is retained. An empty meter selection returns an empty list.
 
 The daily energy endpoint returns datasource/day aggregates, including missing
 days, rather than stored daily records. It accepts inclusive date ranges of at
