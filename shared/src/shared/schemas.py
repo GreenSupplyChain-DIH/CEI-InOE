@@ -216,6 +216,11 @@ class EnergyDailyAggregateRead(BaseModel):
     energy_kwh: Optional[float]
     observed_hours: int
     expected_hours: int
+    peak_hourly_kwh: Optional[float]
+    first_peak_ts: Optional[datetime]
+    peak_hour_count: int
+    latest_hourly_kwh: Optional[float]
+    latest_hour_ts: Optional[datetime]
     quality: Literal["complete", "partial", "missing"]
     coverage_percent: float
 

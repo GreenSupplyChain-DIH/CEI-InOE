@@ -53,6 +53,11 @@ class DailyEnergyAggregate:
     energy_kwh: float | None
     observed_hours: int
     expected_hours: int
+    peak_hourly_kwh: float | None
+    first_peak_ts: datetime | None
+    peak_hour_count: int
+    latest_hourly_kwh: float | None
+    latest_hour_ts: datetime | None
 
 
 def get_daily(
@@ -98,17 +103,33 @@ def get_daily(
                    (CAST(day AS timestamp) AT TIME ZONE :timezone) AT TIME ZONE 'UTC' AS utc_start,
                    (CAST(day + 1 AS timestamp) AT TIME ZONE :timezone) AT TIME ZONE 'UTC' AS utc_end
             FROM page
+        ), readings AS (
+            SELECT b.*, h.ts, h.energy_kwh,
+                   CASE WHEN h.ts = date_trunc('hour', h.ts)
+                         AND h.ts <= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
+                        THEN h.energy_kwh END AS hourly_kwh
+            FROM bounds AS b
+            LEFT JOIN fact_energy_hourly AS h
+              ON h.datasource_id = b.datasource_id
+             AND h.ts >= b.utc_start AND h.ts < b.utc_end
+        ), ranked AS (
+            SELECT *, max(hourly_kwh) OVER meter_day AS peak_kwh,
+                   max(ts) FILTER (WHERE hourly_kwh IS NOT NULL) OVER meter_day AS latest_ts
+            FROM readings
+            WINDOW meter_day AS (PARTITION BY datasource_id, day)
         )
-        SELECT b.datasource_id, b.day AS ts,
-               sum(h.energy_kwh) AS energy_kwh,
-               count(DISTINCT date_trunc('hour', h.ts)) AS observed_hours,
-               CAST(extract(epoch FROM b.utc_end - b.utc_start) / 3600 AS integer) AS expected_hours
-        FROM bounds AS b
-        LEFT JOIN fact_energy_hourly AS h
-          ON h.datasource_id = b.datasource_id
-         AND h.ts >= b.utc_start AND h.ts < b.utc_end
-        GROUP BY b.datasource_id, b.day, b.utc_start, b.utc_end
-        ORDER BY b.day DESC, b.datasource_id ASC
+        SELECT datasource_id, day AS ts,
+               sum(energy_kwh) AS energy_kwh,
+               count(DISTINCT date_trunc('hour', r.ts)) AS observed_hours,
+               CAST(extract(epoch FROM utc_end - utc_start) / 3600 AS integer) AS expected_hours,
+               peak_kwh AS peak_hourly_kwh,
+               (min(r.ts) FILTER (WHERE hourly_kwh = peak_kwh)) AT TIME ZONE 'UTC' AS first_peak_ts,
+               count(*) FILTER (WHERE hourly_kwh = peak_kwh) AS peak_hour_count,
+               max(hourly_kwh) FILTER (WHERE r.ts = latest_ts) AS latest_hourly_kwh,
+               latest_ts AT TIME ZONE 'UTC' AS latest_hour_ts
+        FROM ranked AS r
+        GROUP BY datasource_id, day, utc_start, utc_end, peak_kwh, latest_ts
+        ORDER BY day DESC, datasource_id ASC
     """)
     if datasource_ids is not None:
         count_sql = count_sql.bindparams(bindparam("datasource_ids", expanding=True))

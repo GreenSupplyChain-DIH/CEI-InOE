@@ -85,6 +85,7 @@ async def get_daily_energy(
 
     Dates are inclusive in the requested timezone. Coverage counts distinct
     measured hours against the length of the day. Missing days have null energy.
+    Peak and latest readings use elapsed, on-the-hour timestamps within each day.
     """
     if datasource_id is not None:
         ensure_datasource_access(principal, datasource_id)
@@ -116,6 +117,11 @@ async def get_daily_energy(
                 energy_kwh=r.energy_kwh,
                 observed_hours=r.observed_hours,
                 expected_hours=r.expected_hours,
+                peak_hourly_kwh=r.peak_hourly_kwh,
+                first_peak_ts=r.first_peak_ts,
+                peak_hour_count=r.peak_hour_count,
+                latest_hourly_kwh=r.latest_hourly_kwh,
+                latest_hour_ts=r.latest_hour_ts,
                 quality="missing" if r.observed_hours == 0 else (
                     "complete" if r.observed_hours == r.expected_hours else "partial"
                 ),

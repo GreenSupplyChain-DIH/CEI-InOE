@@ -112,6 +112,14 @@ to `UTC`. Pass `timezone=Europe/Nicosia` for Cyprus calendar days.
 the length of the reporting day (23, 24 or 25 hours in Cyprus). These counts
 determine `quality` and `coverage_percent`.
 
+Each day also reports the highest hourly reading (`peak_hourly_kwh`), its
+first occurrence (`first_peak_ts`), and the number of hours tied at that value
+(`peak_hour_count`). The latest hourly reading is returned as `latest_hourly_kwh`
+and `latest_hour_ts`. These fields use readings on the hour up to the time of
+the request. Without a qualifying reading, values and timestamps are null and
+the tie count is zero. Daily totals and coverage include off-hour records by
+default.
+
 ---
 
 ## Configuration
