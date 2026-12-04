@@ -16,6 +16,7 @@ PATH = "/api/v1/energy/site-hourly"
 DAILY_PATH = "/api/v1/energy/site-daily"
 COMPARISON_PATH = "/api/v1/energy/meter-comparison"
 PEAKS_PATH = "/api/v1/energy/peak-hours-by-weekday"
+TRENDS_PATH = "/api/v1/energy/consumption-trends"
 PARAMS = {"site_id": 1, "start_date": "2025-10-26", "end_date": "2025-10-26"}
 
 
@@ -289,11 +290,82 @@ def test_weekday_peaks_recompute_spring_day_for_permitted_meters(client, site_db
     assert request().json() == empty
 
 
+def test_consumption_trends_clip_months_and_group_winter_across_years(client, auth_headers, site_db):
+    site_db.execute(text("""
+        INSERT INTO fact_energy_hourly (source_batch_id, datasource_id, ts, energy_kwh)
+        SELECT batch_id, id, ts, CASE WHEN ts < '2025-12-31 22:00' THEN 0 ELSE 1 END
+        FROM generate_series(timestamp '2025-12-30 22:00', timestamp '2026-01-01 21:00', interval '1 hour') AS hours(ts)
+        CROSS JOIN (VALUES (10, 1), (20, 2)) AS meters(batch_id, id)
+    """))
+    params = {"site_id": 1, "start_date": "2025-11-30", "end_date": "2026-03-01"}
+
+    def fetch(**extra):
+        response = client.get(TRENDS_PATH, headers=auth_headers, params={**params, **extra})
+        assert response.status_code == 200
+        return response.json()
+
+    monthly = fetch()
+    assert (monthly["interval"], monthly["complete_days"], monthly["expected_days"]) == ("monthly", 2, 92)
+    assert [(b["bucket_start"], b["expected_days"], b["complete_days"], b["total_kwh"], b["average_daily_kwh"])
+            for b in monthly["buckets"]] == [
+        ("2025-11-01", 1, 0, None, None), ("2025-12-01", 31, 1, 0, 0), ("2026-01-01", 31, 1, 48, 48),
+        ("2026-02-01", 28, 0, None, None), ("2026-03-01", 1, 0, None, None),
+    ]
+    seasonal = fetch(interval="seasonal")
+    assert (seasonal["interval"], seasonal["complete_days"], seasonal["expected_days"]) == ("seasonal", 2, 92)
+    assert [(b["bucket_start"], b["first_date"], b["last_date"], b["expected_days"], b["complete_days"],
+             b["total_kwh"], b["average_daily_kwh"]) for b in seasonal["buckets"]] == [
+        ("2025-09-01", "2025-11-30", "2025-11-30", 1, 0, None, None),
+        ("2025-12-01", "2025-12-01", "2026-02-28", 90, 2, 48, 24),
+        ("2026-03-01", "2026-03-01", "2026-03-01", 1, 0, None, None),
+    ]
+
+
+@pytest.mark.parametrize("day,utc_start,utc_end,hours", [
+    ("2025-03-30", "2025-03-29 22:00", "2025-03-30 20:00", 23),
+    ("2026-10-25", "2026-10-24 21:00", "2026-10-25 21:00", 25),
+])
+def test_consumption_trends_require_every_hour_of_permitted_meters(client, site_db, day, utc_start, utc_end, hours):
+    site_db.execute(text("""
+        INSERT INTO fact_energy_hourly (source_batch_id, datasource_id, ts, energy_kwh)
+        SELECT batch_id, id, ts, 1
+        FROM generate_series(CAST(:start AS timestamp), CAST(:end AS timestamp), interval '1 hour') AS slots(ts)
+        CROSS JOIN (VALUES (10, 1), (20, 2)) AS meters(batch_id, id)
+        WHERE id = 1 OR ts < CAST(:end AS timestamp)
+    """), {"start": utc_start, "end": utc_end})
+    params = {"site_id": 1, "start_date": day, "end_date": day}
+
+    def permit(*ids):
+        app.dependency_overrides[verify_api_key] = lambda: AuthenticatedPrincipal(
+            id=1, name="limited", is_superuser=False, allowed_datasource_ids=frozenset(ids))
+
+    def request(**extra):
+        return client.get(TRENDS_PATH, params={**params, **extra})
+
+    permit(1, 2)
+    bucket, = request().json()["buckets"]
+    assert (bucket["complete_days"], bucket["expected_days"], bucket["total_kwh"], bucket["average_daily_kwh"]) == (0, 1, None, None)
+    permit(1, 3, 4)
+    result = request().json()
+    bucket, = result["buckets"]
+    assert (bucket["complete_days"], bucket["expected_days"], bucket["total_kwh"], bucket["average_daily_kwh"]) == (1, 1, hours, hours)
+    assert request(datasource_id=[1, 1]).json() == result
+    assert request(datasource_id=2).status_code == 404
+    empty = {"interval": "monthly", "complete_days": 0, "expected_days": 0, "buckets": []}
+    assert request(datasource_id=[3, 4]).json() == empty
+    permit()
+    assert request().json() == empty
+
+
+def test_consumption_trends_reject_unknown_interval(client, auth_headers):
+    assert client.get(TRENDS_PATH, params={**PARAMS, "interval": "weekly"}, headers=auth_headers).status_code == 422
+
+
 @pytest.mark.parametrize("params,status", [
     ({"start_date": "2025-10-27"}, 400), ({"end_date": "2026-10-27"}, 400),
     ({"site_id": 0}, 422), ({"datasource_id": -1}, 422),
 ])
-@pytest.mark.parametrize("path", [COMPARISON_PATH, PEAKS_PATH])
+@pytest.mark.parametrize("path", [COMPARISON_PATH, PEAKS_PATH, TRENDS_PATH])
 def test_invalid_site_period_reports(client, auth_headers, params, status, path):
     assert client.get(path, params={**PARAMS, **params}, headers=auth_headers).status_code == status
 

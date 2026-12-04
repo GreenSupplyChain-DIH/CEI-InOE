@@ -13,7 +13,7 @@ from app.auth import AuthenticatedPrincipal, ensure_datasource_access, verify_ap
 
 from shared import (
     EnergyHourlyRead, EnergyDailyAggregateRead, EnergyMeterComparisonRead, PaginatedResponse,
-    PeakHoursByWeekdayRead,
+    PeakHoursByWeekdayRead, EnergyConsumptionTrendsRead, EnergyTrendInterval,
     PaginatedEnergyDailyAggregateResponse, PaginatedSiteEnergyHourlyResponse, PaginatedSiteEnergyDailyResponse,
 )
 
@@ -148,6 +148,21 @@ async def get_peak_hours_by_weekday(
     """Report peak hours by weekday for complete days across the selected, permitted meters."""
     meter_ids = _site_report_meter_ids(start_date, end_date, datasource_id, principal)
     return energy_queries.get_peak_hours_by_weekday(db, site_id, start_date, end_date, datasource_ids=meter_ids)
+
+
+@router.get("/consumption-trends", response_model=EnergyConsumptionTrendsRead)
+async def get_consumption_trends(
+    site_id: int = Query(..., ge=1),
+    start_date: date = Query(..., description="First Cyprus calendar day (inclusive)"),
+    end_date: date = Query(..., description="Last Cyprus calendar day (inclusive)"),
+    interval: EnergyTrendInterval = Query("monthly", description="Calendar months or meteorological seasons"),
+    datasource_id: list[PositiveInt] | None = Query(None, description="Optional meter IDs; repeat to narrow the selection"),
+    db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(verify_api_key),
+):
+    """Report total and average daily consumption over fully measured days in each month or season."""
+    meter_ids = _site_report_meter_ids(start_date, end_date, datasource_id, principal)
+    return energy_queries.get_consumption_trends(db, site_id, start_date, end_date, interval, datasource_ids=meter_ids)
 
 
 @router.get("/daily", response_model=PaginatedEnergyDailyAggregateResponse)

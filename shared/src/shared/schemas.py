@@ -241,6 +241,26 @@ class PeakHoursByWeekdayRead(BaseModel):
     daily: list[SitePeakDayRead]
 
 
+EnergyTrendInterval = Literal["monthly", "seasonal"]
+
+
+class EnergyTrendBucketRead(BaseModel):
+    bucket_start: date
+    first_date: date
+    last_date: date
+    complete_days: int
+    expected_days: int
+    total_kwh: Optional[float]
+    average_daily_kwh: Optional[float]
+
+
+class EnergyConsumptionTrendsRead(BaseModel):
+    interval: EnergyTrendInterval
+    complete_days: int
+    expected_days: int
+    buckets: list[EnergyTrendBucketRead]
+
+
 class EnergyDailyBase(BaseModel):
     """Base schema for daily energy data."""
     ts: date

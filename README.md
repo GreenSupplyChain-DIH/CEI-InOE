@@ -90,6 +90,7 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 | `GET /api/v1/energy/site-daily` | Daily consumption and meter-hour coverage for one site |
 | `GET /api/v1/energy/meter-comparison` | Consumption by meter over shared hours in a site and date range |
 | `GET /api/v1/energy/peak-hours-by-weekday` | Most frequent daily peak hours by weekday across the selected meters |
+| `GET /api/v1/energy/consumption-trends` | Monthly or seasonal consumption totals and daily averages for complete site days |
 | `GET /api/v1/energy/daily` | Daily energy consumption aggregated from hourly readings for online datasources |
 | `GET /api/v1/energy/latest` | Latest energy reading |
 | `GET /api/v1/energy/stats` | Energy data statistics |
@@ -143,6 +144,15 @@ requires a finite reading from every selected meter. Only complete days have a
 autumn hour. `points` lists all most frequent hours per ISO weekday (Monday = 1),
 with their occurrence `count` and the number of non-constant complete `days`
 on that weekday. `complete_days` includes the days counted in `flat_days`.
+
+`energy/consumption-trends` accepts the same site, dates and optional meter IDs.
+Use `interval=monthly` (default) or `seasonal` (seasons start in March, June,
+September and December). Each bucket gives its calendar `bucket_start` and the
+first and last dates within the selection. `expected_days` counts all selected
+dates in the bucket. `complete_days` counts dates with finite consumption and
+full meter-hour coverage. `total_kwh` and `average_daily_kwh` cover only these
+complete days. Both are null when there are none. A fully measured zero counts
+towards the average. A site with no accessible energy meters returns no buckets.
 
 The daily energy endpoint returns datasource/day aggregates, including missing
 days, rather than stored daily records. It accepts inclusive date ranges of at

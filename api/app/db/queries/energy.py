@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from shared import (
     FactEnergyHourly, FactEnergyDaily, IngestBatch, SiteEnergyHourRead, SiteEnergyDayRead,
-    EnergyMeterComparisonRead, MeterEnergyTotalRead,
+    EnergyMeterComparisonRead, MeterEnergyTotalRead, EnergyConsumptionTrendsRead, EnergyTrendBucketRead, EnergyTrendInterval,
     PeakHoursByWeekdayRead, SitePeakDayRead, WeekdayPeakHourRead,
 )
 
@@ -76,6 +76,24 @@ _SITE_DAY_BOUNDS_SQL = """
         SELECT day, day::timestamp AT TIME ZONE 'Europe/Nicosia' AS start_ts,
                (day + 1)::timestamp AT TIME ZONE 'Europe/Nicosia' AS end_ts
         FROM days
+    )
+"""
+
+
+_SITE_DAILY_TOTALS_SQL = f"""
+    slots AS (
+        SELECT ts FROM bounds CROSS JOIN LATERAL generate_series(
+            start_ts, least(end_ts - interval '1 hour', CURRENT_TIMESTAMP), interval '1 hour'
+        ) AS hours(ts)
+    ), {_SITE_READINGS_SQL}, daily AS (
+        SELECT (ts AT TIME ZONE 'Europe/Nicosia')::date AS day, sum(energy_kwh) AS energy_kwh,
+               count(energy_kwh) AS observed_meter_hours
+        FROM readings GROUP BY 1
+    ), day_totals AS (
+        SELECT b.day, d.energy_kwh, coalesce(d.observed_meter_hours, 0) AS observed_meter_hours,
+               (SELECT count(*) FROM meters) * CAST(extract(epoch FROM b.end_ts - b.start_ts) / 3600 AS int)
+                   AS expected_meter_hours
+        FROM bounds AS b LEFT JOIN daily AS d USING (day)
     )
 """
 
@@ -168,25 +186,48 @@ def get_site_daily(
     report_sql = f"""
         {_SITE_DAY_BOUNDS_SQL}, bounds AS (
             SELECT * FROM day_bounds ORDER BY day DESC LIMIT :page_size OFFSET :offset
-        ), slots AS (
-            SELECT ts FROM bounds CROSS JOIN LATERAL generate_series(
-                start_ts, least(end_ts - interval '1 hour', CURRENT_TIMESTAMP), interval '1 hour'
-            ) AS hours(ts)
-        ), {_SITE_READINGS_SQL}, daily AS (
-            SELECT (ts AT TIME ZONE 'Europe/Nicosia')::date AS day, sum(energy_kwh) AS energy_kwh,
-                   count(energy_kwh) AS observed_meter_hours
-            FROM readings GROUP BY 1
-        )
-        SELECT b.day AS ts, d.energy_kwh, coalesce(d.observed_meter_hours, 0) AS observed_meter_hours,
-               (SELECT count(*) FROM meters) * CAST(extract(epoch FROM b.end_ts - b.start_ts) / 3600 AS int)
-                   AS expected_meter_hours, totals.total
+        ), {_SITE_DAILY_TOTALS_SQL}
+        SELECT d.day AS ts, d.energy_kwh, d.observed_meter_hours, d.expected_meter_hours, totals.total
         FROM (SELECT count(*) AS total FROM days) AS totals
-        LEFT JOIN bounds AS b ON true
-        LEFT JOIN daily AS d ON d.day = b.day
-        ORDER BY b.day DESC
+        LEFT JOIN day_totals AS d ON true
+        ORDER BY d.day DESC
     """
     rows, total = _site_energy_page(db, site_id, start_date, end_date, datasource_ids, page, page_size, report_sql)
     return [SiteEnergyDayRead.model_validate(row) for row in rows], total
+
+
+def get_consumption_trends(
+    db: Session,
+    site_id: int,
+    start_date: date,
+    end_date: date,
+    interval: EnergyTrendInterval,
+    datasource_ids: list[int] | None = None,
+) -> EnergyConsumptionTrendsRead:
+    """Group complete site days by calendar month or meteorological season."""
+    bucket_start = "date_trunc('month', day::timestamp)::date"
+    if interval == "seasonal":
+        # Shift December into Q1 so winter spans the year boundary.
+        bucket_start = "(date_trunc('quarter', day::timestamp + interval '1 month') - interval '1 month')::date"
+    report_sql = f"""
+        {_SITE_DAY_BOUNDS_SQL}, bounds AS (SELECT * FROM day_bounds), {_SITE_DAILY_TOTALS_SQL}, trend_days AS (
+            SELECT day, {bucket_start} AS bucket_start,
+                   CASE WHEN observed_meter_hours = expected_meter_hours
+                          AND energy_kwh > '-Infinity'::double precision AND energy_kwh < 'Infinity'::double precision
+                        THEN energy_kwh END AS complete_kwh
+            FROM day_totals
+        )
+        SELECT bucket_start, min(day) AS first_date, max(day) AS last_date, count(*) AS expected_days,
+               count(complete_kwh) AS complete_days, sum(complete_kwh) AS total_kwh, avg(complete_kwh) AS average_daily_kwh
+        FROM trend_days GROUP BY bucket_start ORDER BY bucket_start
+    """
+    rows = _site_energy_rows(db, site_id, start_date, end_date, datasource_ids, report_sql)
+    buckets = [EnergyTrendBucketRead.model_validate(row) for row in rows]
+    return EnergyConsumptionTrendsRead(
+        interval=interval, buckets=buckets,
+        complete_days=sum(bucket.complete_days for bucket in buckets),
+        expected_days=sum(bucket.expected_days for bucket in buckets),
+    )
 
 
 def get_meter_comparison(
