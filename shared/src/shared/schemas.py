@@ -199,6 +199,14 @@ class SiteEnergyHourRead(BaseModel):
     expected_meters: int
 
 
+class SiteEnergyDayRead(BaseModel):
+    """Available consumption and meter-hour coverage for one Cyprus calendar day."""
+    ts: date
+    energy_kwh: Optional[float]
+    observed_meter_hours: int
+    expected_meter_hours: int
+
+
 class EnergyDailyBase(BaseModel):
     """Base schema for daily energy data."""
     ts: date
@@ -508,6 +516,10 @@ class PaginatedEnergyDailyAggregateResponse(PaginatedResponse):
 
 class PaginatedSiteEnergyHourlyResponse(PaginatedResponse):
     data: list[SiteEnergyHourRead]
+
+
+class PaginatedSiteEnergyDailyResponse(PaginatedResponse):
+    data: list[SiteEnergyDayRead]
 
 
 class HealthResponse(BaseModel):

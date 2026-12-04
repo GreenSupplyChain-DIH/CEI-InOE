@@ -87,6 +87,7 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 | `GET /ready` | Readiness probe (public) |
 | `GET /api/v1/energy/hourly` | Hourly energy consumption |
 | `GET /api/v1/energy/site-hourly` | Hourly consumption and meter coverage for one site |
+| `GET /api/v1/energy/site-daily` | Daily consumption and meter-hour coverage for one site |
 | `GET /api/v1/energy/daily` | Daily energy consumption aggregated from hourly readings for online datasources |
 | `GET /api/v1/energy/latest` | Latest energy reading |
 | `GET /api/v1/energy/stats` | Energy data statistics |
@@ -117,6 +118,13 @@ the selection, for example to the meters authorized for a dashboard user.
 It is null when `observed_meters` is zero. Use hours with
 `observed_meters == expected_meters` for full-site comparisons and peak hourly consumption.
 A site with no accessible energy meters returns an empty page.
+
+For `energy/site-daily`, use the same site, date range and optional meter IDs.
+Each row represents one Cyprus calendar day. `energy_kwh` is the sum of recorded
+meter-hours, or null if none were recorded. `expected_meter_hours` is the number
+of accessible meters times the length of that day (23, 24 or 25 hours), including
+for the current day. For complete-day trends, include only rows where
+`observed_meter_hours == expected_meter_hours`. A fully measured zero counts.
 
 The daily energy endpoint returns datasource/day aggregates, including missing
 days, rather than stored daily records. It accepts inclusive date ranges of at

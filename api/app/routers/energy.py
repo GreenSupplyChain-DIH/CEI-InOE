@@ -13,7 +13,7 @@ from app.auth import AuthenticatedPrincipal, ensure_datasource_access, verify_ap
 
 from shared import (
     EnergyHourlyRead, EnergyDailyAggregateRead, PaginatedResponse,
-    PaginatedEnergyDailyAggregateResponse, PaginatedSiteEnergyHourlyResponse,
+    PaginatedEnergyDailyAggregateResponse, PaginatedSiteEnergyHourlyResponse, PaginatedSiteEnergyDailyResponse,
 )
 
 router = APIRouter()
@@ -65,6 +65,18 @@ async def get_hourly_energy(
     )
 
 
+def _site_report_meter_ids(
+    start_date: date, end_date: date, datasource_id: list[int] | None, principal: AuthenticatedPrincipal,
+) -> list[int] | None:
+    if start_date > end_date or (end_date - start_date).days >= 366:
+        raise HTTPException(status_code=400, detail="Select an inclusive date range of 1 to 366 days")
+    if datasource_id is None:
+        return None if principal.is_superuser else list(principal.allowed_datasource_ids)
+    for meter_id in datasource_id:
+        ensure_datasource_access(principal, meter_id)
+    return datasource_id
+
+
 @router.get("/site-hourly", response_model=PaginatedSiteEnergyHourlyResponse)
 async def get_site_hourly_energy(
     site_id: int = Query(..., ge=1),
@@ -77,20 +89,33 @@ async def get_site_hourly_energy(
     principal: AuthenticatedPrincipal = Depends(verify_api_key),
 ):
     """Return one row per elapsed hour for the caller's energy meters at this site."""
-    if start_date > end_date or (end_date - start_date).days >= 366:
-        raise HTTPException(status_code=400, detail="Select an inclusive date range of 1 to 366 days")
-
-    if datasource_id is not None:
-        for meter_id in datasource_id:
-            ensure_datasource_access(principal, meter_id)
-        meter_ids = datasource_id
-    else:
-        meter_ids = None if principal.is_superuser else list(principal.allowed_datasource_ids)
-
+    meter_ids = _site_report_meter_ids(start_date, end_date, datasource_id, principal)
     records, total = energy_queries.get_site_hourly(
         db, site_id, start_date, end_date, datasource_ids=meter_ids, page=page, page_size=page_size
     )
     return PaginatedSiteEnergyHourlyResponse(
+        data=records, total=total, page=page, page_size=page_size,
+        total_pages=(total + page_size - 1) // page_size,
+    )
+
+
+@router.get("/site-daily", response_model=PaginatedSiteEnergyDailyResponse)
+async def get_site_daily_energy(
+    site_id: int = Query(..., ge=1),
+    start_date: date = Query(..., description="First Cyprus calendar day (inclusive)"),
+    end_date: date = Query(..., description="Last Cyprus calendar day (inclusive)"),
+    datasource_id: list[PositiveInt] | None = Query(None, description="Optional meter IDs; repeat to narrow the selection"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(settings.default_page_size, ge=1, le=settings.max_page_size),
+    db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(verify_api_key),
+):
+    """Return daily consumption and observed versus expected meter-hours for the caller's meters."""
+    meter_ids = _site_report_meter_ids(start_date, end_date, datasource_id, principal)
+    records, total = energy_queries.get_site_daily(
+        db, site_id, start_date, end_date, datasource_ids=meter_ids, page=page, page_size=page_size
+    )
+    return PaginatedSiteEnergyDailyResponse(
         data=records, total=total, page=page, page_size=page_size,
         total_pages=(total + page_size - 1) // page_size,
     )

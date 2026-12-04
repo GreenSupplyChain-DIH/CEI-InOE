@@ -2,10 +2,10 @@
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from sqlalchemy import bindparam, func, text
+from sqlalchemy import RowMapping, bindparam, func, text
 from sqlalchemy.orm import Session
 
-from shared import FactEnergyHourly, FactEnergyDaily, IngestBatch, SiteEnergyHourRead
+from shared import FactEnergyHourly, FactEnergyDaily, IngestBatch, SiteEnergyHourRead, SiteEnergyDayRead
 
 
 def get_hourly(
@@ -46,6 +46,50 @@ def get_hourly(
     return records, total
 
 
+# Both reports use the same elapsed hour slots and the same winning meter reading.
+_SITE_READINGS_SQL = """
+    readings AS (
+        SELECT DISTINCT ON (p.ts, m.id) p.ts, m.id, h.energy_kwh
+        FROM slots AS p CROSS JOIN meters AS m
+        JOIN fact_energy_hourly AS h ON h.ts = (p.ts AT TIME ZONE m.zone)
+            AND (h.ts AT TIME ZONE m.zone) = p.ts
+            AND (h.datasource_id = m.id OR h.datasource_id IS NULL)
+        -- Older facts identify the meter only through its ingest batch.
+        JOIN ingest_batch AS b ON b.batch_id = h.source_batch_id AND b.datasource_id = m.id
+        ORDER BY p.ts, m.id, h.ingested_at DESC NULLS LAST, h.energy_id DESC
+    )
+"""
+
+
+def _site_energy_page(
+    db: Session,
+    site_id: int,
+    start_date: date,
+    end_date: date,
+    datasource_ids: list[int] | None,
+    page: int,
+    page_size: int,
+    report_sql: str,
+) -> tuple[list[RowMapping], int]:
+    if datasource_ids == []:
+        return [], 0
+    meter_filter = "AND id IN :datasource_ids" if datasource_ids is not None else ""
+    query = text(f"""
+        WITH meters AS (
+            SELECT id, coalesce(timezone, 'UTC') AS zone
+            FROM datasource
+            WHERE site_id = :site_id AND data_type = 'energy' {meter_filter}
+        ), {report_sql}
+    """)
+    params = {"site_id": site_id, "start_date": start_date, "end_date": end_date,
+              "page_size": page_size, "offset": (page - 1) * page_size}
+    if datasource_ids is not None:
+        query = query.bindparams(bindparam("datasource_ids", expanding=True))
+        params["datasource_ids"] = datasource_ids
+    rows = db.execute(query, params).mappings().all()
+    return [row for row in rows if row["ts"] is not None], rows[0]["total"]
+
+
 def get_site_hourly(
     db: Session,
     site_id: int,
@@ -56,15 +100,8 @@ def get_site_hourly(
     page_size: int = 100,
 ) -> tuple[list[SiteEnergyHourRead], int]:
     """Sum the accessible meters on each elapsed Cyprus clock hour."""
-    if datasource_ids == []:
-        return [], 0
-    meter_filter = "AND id IN :datasource_ids" if datasource_ids is not None else ""
-    query = text(f"""
-        WITH meters AS (
-            SELECT id, coalesce(timezone, 'UTC') AS zone
-            FROM datasource
-            WHERE site_id = :site_id AND data_type = 'energy' {meter_filter}
-        ), hours AS (
+    report_sql = f"""
+        hours AS (
             SELECT ts FROM generate_series(
                 CAST(:start_date AS timestamp) AT TIME ZONE 'Europe/Nicosia',
                 least(((CAST(:end_date AS date) + 1)::timestamp AT TIME ZONE 'Europe/Nicosia')
@@ -72,35 +109,59 @@ def get_site_hourly(
                 interval '1 hour'
             ) AS hours(ts)
             WHERE EXISTS (SELECT 1 FROM meters)
-        ), page AS (
+        ), slots AS (
             SELECT ts FROM hours ORDER BY ts DESC LIMIT :page_size OFFSET :offset
-        ), readings AS (
-            -- The per-meter hourly endpoint identifies the meter through its ingest batch.
-            -- Older rows may only have that association. Keep the latest ingestion per meter and hour.
-            SELECT DISTINCT ON (p.ts, m.id) p.ts, m.id, h.energy_kwh
-            FROM page AS p CROSS JOIN meters AS m
-            JOIN fact_energy_hourly AS h ON h.ts = (p.ts AT TIME ZONE m.zone)
-                AND (h.ts AT TIME ZONE m.zone) = p.ts
-                AND (h.datasource_id = m.id OR h.datasource_id IS NULL)
-            JOIN ingest_batch AS b ON b.batch_id = h.source_batch_id AND b.datasource_id = m.id
-            ORDER BY p.ts, m.id, h.ingested_at DESC NULLS LAST, h.energy_id DESC
-        )
+        ), {_SITE_READINGS_SQL}
         SELECT p.ts, sum(r.energy_kwh) AS energy_kwh, count(r.energy_kwh) AS observed_meters,
                (SELECT count(*) FROM meters) AS expected_meters, totals.total
         FROM (SELECT count(*) AS total FROM hours) AS totals
-        LEFT JOIN page AS p ON true
+        LEFT JOIN slots AS p ON true
         LEFT JOIN readings AS r ON r.ts = p.ts
         GROUP BY totals.total, p.ts
         ORDER BY p.ts DESC
-    """)
-    params = {"site_id": site_id, "start_date": start_date, "end_date": end_date,
-              "page_size": page_size, "offset": (page - 1) * page_size}
-    if datasource_ids is not None:
-        query = query.bindparams(bindparam("datasource_ids", expanding=True))
-        params["datasource_ids"] = datasource_ids
-    rows = db.execute(query, params).mappings().all()
-    records = [SiteEnergyHourRead.model_validate(row) for row in rows if row["ts"] is not None]
-    return records, rows[0]["total"]
+    """
+    rows, total = _site_energy_page(db, site_id, start_date, end_date, datasource_ids, page, page_size, report_sql)
+    return [SiteEnergyHourRead.model_validate(row) for row in rows], total
+
+
+def get_site_daily(
+    db: Session,
+    site_id: int,
+    start_date: date,
+    end_date: date,
+    datasource_ids: list[int] | None = None,
+    page: int = 1,
+    page_size: int = 100,
+) -> tuple[list[SiteEnergyDayRead], int]:
+    """Sum observed meter-hours within each Cyprus day, including partially measured days."""
+    report_sql = f"""
+        days AS (
+            SELECT CAST(:start_date AS date) + n AS day
+            FROM generate_series(0, CAST(:end_date AS date) - CAST(:start_date AS date)) AS dates(n)
+            WHERE EXISTS (SELECT 1 FROM meters)
+        ), bounds AS (
+            SELECT day, day::timestamp AT TIME ZONE 'Europe/Nicosia' AS start_ts,
+                   (day + 1)::timestamp AT TIME ZONE 'Europe/Nicosia' AS end_ts
+            FROM days ORDER BY day DESC LIMIT :page_size OFFSET :offset
+        ), slots AS (
+            SELECT ts FROM bounds CROSS JOIN LATERAL generate_series(
+                start_ts, least(end_ts - interval '1 hour', CURRENT_TIMESTAMP), interval '1 hour'
+            ) AS hours(ts)
+        ), {_SITE_READINGS_SQL}, daily AS (
+            SELECT (ts AT TIME ZONE 'Europe/Nicosia')::date AS day, sum(energy_kwh) AS energy_kwh,
+                   count(energy_kwh) AS observed_meter_hours
+            FROM readings GROUP BY 1
+        )
+        SELECT b.day AS ts, d.energy_kwh, coalesce(d.observed_meter_hours, 0) AS observed_meter_hours,
+               (SELECT count(*) FROM meters) * CAST(extract(epoch FROM b.end_ts - b.start_ts) / 3600 AS int)
+                   AS expected_meter_hours, totals.total
+        FROM (SELECT count(*) AS total FROM days) AS totals
+        LEFT JOIN bounds AS b ON true
+        LEFT JOIN daily AS d ON d.day = b.day
+        ORDER BY b.day DESC
+    """
+    rows, total = _site_energy_page(db, site_id, start_date, end_date, datasource_ids, page, page_size, report_sql)
+    return [SiteEnergyDayRead.model_validate(row) for row in rows], total
 
 
 @dataclass(frozen=True)

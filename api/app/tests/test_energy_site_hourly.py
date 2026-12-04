@@ -1,4 +1,4 @@
-"""Route and PostgreSQL tests for hourly consumption across a site's meters."""
+"""Route and PostgreSQL tests for hourly site energy and its daily rollup."""
 
 import os
 from datetime import datetime, timezone
@@ -13,6 +13,7 @@ from app.main import app
 
 
 PATH = "/api/v1/energy/site-hourly"
+DAILY_PATH = "/api/v1/energy/site-daily"
 PARAMS = {"site_id": 1, "start_date": "2025-10-26", "end_date": "2025-10-26"}
 
 
@@ -113,9 +114,61 @@ def test_spring_day_and_future_hours(client, auth_headers, site_db, day, total):
     assert response.status_code == 200 and response.json()["total"] == total
 
 
+def test_site_daily_keeps_partial_kwh_and_paginates_missing_days(client, auth_headers, site_db):
+    params = {**PARAMS, "start_date": "2025-10-25", "end_date": "2025-10-27", "page_size": 2}
+    pages = []
+    for page in [1, 2, 3]:
+        response = client.get(DAILY_PATH, headers=auth_headers, params={**params, "page": page})
+        assert response.status_code == 200
+        body = response.json()
+        assert (body["total"], body["page"], body["total_pages"]) == (3, page, 2)
+        pages.append(body["data"])
+    assert [len(rows) for rows in pages] == [2, 1, 0]
+    assert pages[0] + pages[1] == [
+        {"ts": "2025-10-27", "energy_kwh": None, "observed_meter_hours": 0, "expected_meter_hours": 48},
+        {"ts": "2025-10-26", "energy_kwh": 9.5, "observed_meter_hours": 4, "expected_meter_hours": 50},
+        {"ts": "2025-10-25", "energy_kwh": None, "observed_meter_hours": 0, "expected_meter_hours": 48},
+    ]
+
+
+def test_site_daily_preserves_a_complete_zero_on_spring_clock_change(client, auth_headers, site_db):
+    # Both local midnights fall on a different UTC date; March 30 contains only 23 hours.
+    site_db.execute(text("""
+        INSERT INTO fact_energy_hourly (source_batch_id, datasource_id, ts, energy_kwh)
+        SELECT 10, 1, ts, 0 FROM generate_series(timestamp '2025-03-29 22:00',
+               timestamp '2025-03-30 20:00', interval '1 hour') AS slots(ts)
+    """))
+    response = client.get(DAILY_PATH, headers=auth_headers, params={
+        **PARAMS, "start_date": "2025-03-30", "end_date": "2025-03-30", "datasource_id": 1,
+    })
+    assert response.status_code == 200
+    assert response.json()["data"] == [
+        {"ts": "2025-03-30", "energy_kwh": 0, "observed_meter_hours": 23, "expected_meter_hours": 23}
+    ]
+
+
+def test_site_daily_scopes_energy_and_expected_meter_hours_to_permitted_meters(client, site_db):
+    app.dependency_overrides[verify_api_key] = lambda: AuthenticatedPrincipal(
+        id=1, name="limited", is_superuser=False, allowed_datasource_ids=frozenset({1, 3, 4})
+    )
+
+    def request(**params):
+        return client.get(DAILY_PATH, params={**PARAMS, **params})
+
+    rows = request().json()["data"]
+    assert rows == [{"ts": "2025-10-26", "energy_kwh": 3, "observed_meter_hours": 2, "expected_meter_hours": 25}]
+    assert request(datasource_id=[1, 1]).json()["data"] == rows
+    assert request(datasource_id=2).status_code == 404
+    assert request(datasource_id=[3, 4]).json()["total"] == 0
+    assert request(site_id=999).json()["data"] == []
+    app.dependency_overrides[verify_api_key] = lambda: AuthenticatedPrincipal(id=2, name="none", is_superuser=False)
+    assert request().json()["total"] == 0
+
+
 @pytest.mark.parametrize("params,status", [
     ({"start_date": "2025-10-27"}, 400), ({"end_date": "2026-10-27"}, 400),
     ({"page": 0}, 422), ({"site_id": 0}, 422), ({"datasource_id": -1}, 422),
 ])
-def test_invalid_site_hourly_requests(client, auth_headers, params, status):
-    assert client.get(PATH, params={**PARAMS, **params}, headers=auth_headers).status_code == status
+@pytest.mark.parametrize("path", [PATH, DAILY_PATH])
+def test_invalid_site_energy_requests(client, auth_headers, params, status, path):
+    assert client.get(path, params={**PARAMS, **params}, headers=auth_headers).status_code == status
