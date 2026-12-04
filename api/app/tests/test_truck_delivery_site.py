@@ -5,7 +5,7 @@ import pytest
 from app.config import Settings, settings
 
 
-PAGES = ["/truck-delivery-form", "/truck-delivery-upload", "/truck-delivery-search"]
+PAGES = ["/truck-deliveries", "/truck-delivery-form", "/truck-delivery-upload", "/truck-delivery-search"]
 ROUTES = [
     ("GET", "/api/v1/truck-deliveries/"),
     ("GET", "/api/v1/truck-deliveries/summary/monthly"),
@@ -29,11 +29,17 @@ def test_other_sites_hide_pages_and_api(client, monkeypatch, site, auth_headers)
 
 
 def test_charalambides_pages_do_not_ask_for_key(client):
+    main = client.get("/truck-deliveries")
+    assert main.status_code == 200
     for path in PAGES:
         response = client.get(path)
         assert response.status_code == 200
+        assert response.text == main.text
         assert "apiKey" not in response.text
         assert "X-API-Key" not in response.text
+        for control in ('id="uploadForm"', 'id="receiptForm"', 'id="removeForm"',
+                        'id="farm"', 'id="btnPdf"', 'id="editModal"'):
+            assert control in response.text
 
 
 def test_site_is_read_from_environment_and_disabled_by_default(monkeypatch):

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>CEI-InOE – Truck Milk Delivery Records</title>
+    <title>CEI-InOE – Truck Milk Deliveries</title>
     <style>
         /* ── Base ──────────────────────────────────────────────────────── */
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -19,6 +19,34 @@
             max-width: 1680px;
             margin: 0 auto;
         }
+
+        .ui-header, .entry-card {
+            background: #fff;
+            border-radius: 16px;
+            box-shadow: 0 16px 48px rgba(0,0,0,0.22);
+            padding: 28px 30px;
+            margin-bottom: 24px;
+        }
+        .ui-header .subtitle { margin-bottom: 16px; }
+        .section-nav { display: flex; flex-wrap: wrap; gap: 10px; }
+        .section-nav a {
+            color: #15552f; background: #e8f5ee; border-radius: 8px;
+            padding: 10px 14px; font-size: 14px; font-weight: 600; text-decoration: none;
+        }
+        .section-nav a:hover, .section-nav a:focus-visible { background: #c8e6d4; }
+        .entry-card h2, .filter-card h2 { color: #1a3c28; font-size: 20px; margin-bottom: 10px; }
+        .entry-card p { color: #555; line-height: 1.5; margin-bottom: 14px; }
+        .entry-card .warning { background: #fff4d6; color: #614b10; padding: 12px; border-radius: 8px; }
+        .entry-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+        .entry-card .form-group { margin-bottom: 14px; }
+        .entry-card input, .entry-card select {
+            width: 100%; padding: 9px 12px; border: 2px solid #d8e8df;
+            border-radius: 8px; font: inherit; background: #fafffe;
+        }
+        .entry-card button { margin-top: 4px; }
+        .entry-card .subsection { margin-top: 26px; border-top: 1px solid #d8e8df; padding-top: 20px; }
+        .entry-card .message.success { background: #d4edda; color: #155724; }
+        [hidden] { display: none !important; }
 
         /* ── Filter card ───────────────────────────────────────────────── */
         .filter-card {
@@ -211,6 +239,7 @@
                 padding: 0;
             }
             .filter-card { box-shadow: none; border: 1px solid #ccc; page-break-after: avoid; }
+            .ui-header, .entry-card { display: none !important; }
             .btn, .btn-pdf, #btnSearch { display: none !important; }
             .results-card { box-shadow: none; border: 1px solid #ccc; display: block !important; }
             .print-header { display: block !important; }
@@ -338,7 +367,8 @@
         }
         @media (max-width: 480px) {
             .filter-row { grid-template-columns: 1fr; }
-            .filter-card, .results-card { padding: 20px; }
+            .entry-grid { grid-template-columns: 1fr; }
+            .ui-header, .entry-card, .filter-card, .results-card { padding: 20px; }
             .table-wrap { overflow-x: auto; }
         }
     </style>
@@ -346,12 +376,78 @@
 <body>
 <div class="page-wrapper">
 
-    <!-- Filter card -->
-    <div class="filter-card">
-        <h1>🚛 Truck Milk Delivery Records</h1>
-        <p class="subtitle">CEI-InOE Platform – Search and export delivery records</p>
+    <header class="ui-header">
+        <h1>🚛 Truck Milk Deliveries</h1>
+        <p class="subtitle">Upload receipts, manage individual entries, and search delivery records.</p>
+        <nav class="section-nav" aria-label="Delivery sections">
+            <a href="#upload">Upload file</a>
+            <a href="#receipts">Add or remove receipt</a>
+            <a href="#search">Search and reports</a>
+        </nav>
+    </header>
 
-        <div id="message" class="message"></div>
+    <section class="entry-card" id="upload" aria-labelledby="uploadTitle">
+        <h2 id="uploadTitle">Upload receipts</h2>
+        <p>Upload an Excel (.xlsx or .xls) or UTF-8 semicolon CSV receipt export, up to 10 MiB.
+            Every producer's receipt is saved in liters.</p>
+        <p class="warning">A duplicate receipt number rejects the whole file. Upload each receipt only once.
+            Trips by the same vehicle on the same day are combined.</p>
+        <form id="uploadForm">
+            <div class="form-group">
+                <label for="file">Receipt export</label>
+                <input id="file" type="file" accept=".csv,.xlsx,.xls" required>
+            </div>
+            <button class="btn btn-search" id="uploadBtn" type="submit">Upload deliveries</button>
+        </form>
+        <div id="uploadMessage" class="message" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="entry-card" id="receipts" aria-labelledby="receiptTitle">
+        <h2 id="receiptTitle">Add receipt (liters)</h2>
+        <p>Add a receipt to a truck/date group. The total reflects the receipts recorded so far.</p>
+        <div id="receiptMessage" class="message" role="status" aria-live="polite"></div>
+        <form id="receiptForm">
+            <div class="entry-grid">
+                <div class="form-group"><label for="receipt_date">Reception date</label><input type="date" id="receipt_date" required></div>
+                <div class="form-group"><label for="receipt_truck">Truck / vehicle</label><input type="text" id="receipt_truck" maxlength="64" required></div>
+                <div class="form-group"><label for="receipt_no">Receipt number</label><input type="text" id="receipt_no" maxlength="64" required></div>
+                <div class="form-group"><label for="receipt_liters">Cow milk (liters)</label><input type="number" id="receipt_liters" min="0.01" step="0.01" required></div>
+                <div class="form-group">
+                    <label for="receipt_producer">Producer</label>
+                    <select id="receipt_producer">
+                        <option value="Κ.& N. ΚΑΛΛΕΝΟΣ ΦΑΡΜΑ ΛΤΔ">Blue Farm</option>
+                        <option value="L.K. DAIRY FARM LTD">LK Farm</option>
+                        <option value="">Other producer</option>
+                    </select>
+                </div>
+                <div class="form-group" id="receiptOtherWrap" hidden>
+                    <label for="receipt_other">Producer name</label><input type="text" id="receipt_other" maxlength="255">
+                </div>
+                <div class="form-group">
+                    <label for="silo">Silo (optional)</label>
+                    <select id="silo"><option value="">Unknown</option><option value="0">Other</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>
+                </div>
+                <div class="form-group"><label for="batchNumbers">Production batch numbers (optional)</label><input type="text" id="batchNumbers"></div>
+                <div class="form-group"><label for="batchDate">Batch produced date (optional)</label><input type="date" id="batchDate"></div>
+            </div>
+            <button class="btn btn-search" type="submit" id="receiptBtn">Add receipt</button>
+        </form>
+        <div class="subsection">
+            <h2>Remove receipt</h2>
+            <p>Removing a receipt also removes its silo and batch details. A liter group's total is updated.</p>
+            <form id="removeForm">
+                <div class="form-group"><label for="remove_receipt">Receipt number</label><input type="text" id="remove_receipt" maxlength="64" required></div>
+                <button class="btn btn-search" type="submit" id="removeBtn">Remove receipt</button>
+            </form>
+        </div>
+    </section>
+
+    <!-- Filter card -->
+    <div class="filter-card" id="search">
+        <h2>Search and reports</h2>
+        <p class="subtitle">Search delivery records, edit storage details, and export a PDF.</p>
+
+        <div id="message" class="message" role="status" aria-live="polite"></div>
 
         <div class="filter-row">
             <div class="form-group">
@@ -457,6 +553,106 @@
 </div>
 
 <script>
+    const sectionByPath = {
+        '/truck-delivery-upload': 'upload',
+        '/truck-delivery-form': 'receipts',
+        '/truck-delivery-search': 'search',
+    };
+    if (!location.hash && sectionByPath[location.pathname]) {
+        document.getElementById(sectionByPath[location.pathname]).scrollIntoView();
+    }
+
+    const value = id => document.getElementById(id).value.trim();
+    function showEntryMessage(id, ok, text) {
+        const element = document.getElementById(id);
+        element.className = `message ${ok ? 'success' : 'error'} show`;
+        element.textContent = text;
+    }
+    async function sendReceipt(method, url, body, button) {
+        button.disabled = true;
+        try {
+            const headers = {};
+            if (body) headers['Content-Type'] = 'application/json';
+            const response = await fetch(url, {method, headers, body: body ? JSON.stringify(body) : undefined});
+            const data = response.status === 204 ? null : await response.json();
+            if (!response.ok) {
+                const detail = typeof data?.detail === 'string' ? data.detail : JSON.stringify(data?.detail || data);
+                throw new Error(detail || `HTTP ${response.status}`);
+            }
+            return true;
+        } catch (error) {
+            showEntryMessage('receiptMessage', false, `Error: ${error.message}`);
+            return false;
+        } finally {
+            button.disabled = false;
+        }
+    }
+    function invalidateSearch() {
+        if (document.getElementById('resultsCard').classList.contains('show')) {
+            document.getElementById('resultsCard').classList.remove('show');
+            document.getElementById('btnPdf').disabled = true;
+            showMessage('Delivery records changed. Search again to refresh the results.', 'info');
+        }
+    }
+    document.getElementById('uploadForm').addEventListener('submit', async event => {
+        event.preventDefault();
+        const button = document.getElementById('uploadBtn');
+        const body = new FormData();
+        body.append('file', document.getElementById('file').files[0]);
+        button.disabled = true;
+        showEntryMessage('uploadMessage', true, 'Uploading and validating…');
+        try {
+            const response = await fetch('/api/v1/truck-deliveries/upload', {method: 'POST', body});
+            const data = await response.json();
+            if (!response.ok) {
+                const detail = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
+                throw new Error(detail || `HTTP ${response.status}`);
+            }
+            showEntryMessage('uploadMessage', true, `Added ${data.inserted} receipts in ${data.groups} vehicle/date groups.`);
+            invalidateSearch();
+        } catch (error) {
+            showEntryMessage('uploadMessage', false, `Upload failed: ${error.message}`);
+        } finally {
+            button.disabled = false;
+        }
+    });
+    const producer = document.getElementById('receipt_producer');
+    producer.addEventListener('change', () => {
+        document.getElementById('receiptOtherWrap').hidden = producer.value !== '';
+        document.getElementById('receipt_other').required = producer.value === '';
+    });
+    document.getElementById('receiptForm').addEventListener('submit', async event => {
+        event.preventDefault();
+        const name = producer.value || value('receipt_other');
+        if (!value('receipt_truck') || !value('receipt_no') || !name) {
+            showEntryMessage('receiptMessage', false, 'Truck, receipt number and producer are required.');
+            return;
+        }
+        const payload = {
+            reception_date: value('receipt_date'), truck_id: value('receipt_truck'),
+            receipt_number: value('receipt_no'), producer_name: name,
+            cow_milk_liters: value('receipt_liters'), silo_number: value('silo') === '' ? null : Number(value('silo')),
+            production_batch_numbers: value('batchNumbers') || null, batch_produced_date: value('batchDate') || null,
+        };
+        if (await sendReceipt('POST', '/api/v1/truck-deliveries/receipts', payload, document.getElementById('receiptBtn'))) {
+            showEntryMessage('receiptMessage', true, `Receipt ${payload.receipt_number} added.`);
+            document.getElementById('receipt_no').value = '';
+            document.getElementById('receipt_liters').value = '';
+            invalidateSearch();
+        }
+    });
+    document.getElementById('removeForm').addEventListener('submit', async event => {
+        event.preventDefault();
+        const number = value('remove_receipt');
+        if (!number) { showEntryMessage('receiptMessage', false, 'Receipt number is required.'); return; }
+        if (!confirm(`Remove receipt ${number}, including its silo and batch details?`)) return;
+        if (await sendReceipt('DELETE', `/api/v1/truck-deliveries/receipts/${encodeURIComponent(number)}`, null, document.getElementById('removeBtn'))) {
+            showEntryMessage('receiptMessage', true, `Receipt ${number} removed.`);
+            document.getElementById('remove_receipt').value = '';
+            invalidateSearch();
+        }
+    });
+
     // ── Helpers ────────────────────────────────────────────────────────────────
 
     function fmtDate(iso) {

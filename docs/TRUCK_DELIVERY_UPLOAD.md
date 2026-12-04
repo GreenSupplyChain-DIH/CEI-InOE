@@ -1,6 +1,11 @@
 # Truck delivery upload and receipts
 
-Use `/truck-delivery-upload` to upload an Excel
+Open `/truck-deliveries` for a single page with navigation to upload receipts,
+add or remove receipts, and search or export reports. The older
+`/truck-delivery-upload`, `/truck-delivery-form`, and `/truck-delivery-search`
+links open the same page at the corresponding section.
+
+Use the upload section to upload an Excel
 (`.xlsx` or `.xls`) or UTF-8 semicolon CSV receipt export, up to 10 MiB.
 Excel workbooks must contain exactly one worksheet with the expected headers.
 The previous placeholder `/api/v1/upload/data` endpoint and generic form have
@@ -29,7 +34,7 @@ exists, including an exact repeat or a kilogram receipt, the entire upload is
 rejected with HTTP 409. Multiple trips by the same vehicle on the same day are
 combined because no trip identifier is available.
 
-Use `/truck-delivery-form` to add a receipt in liters for any producer. Silo and
+Use the receipt section to add a receipt in liters for any producer. Silo and
 batch details are optional. The same form removes receipts by number, including
 existing kilogram receipts. Removing a receipt also removes its silo and batch
 details. Deleting a liter receipt by ID also updates its group. For liter

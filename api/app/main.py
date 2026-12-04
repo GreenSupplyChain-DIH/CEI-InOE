@@ -155,24 +155,13 @@ app.include_router(
 )
 
 
+@app.get("/truck-deliveries", dependencies=[Depends(require_charalambides_site)])
 @app.get("/truck-delivery-form", dependencies=[Depends(require_charalambides_site)])
-async def serve_truck_delivery_form():
-    """Serve the truck milk delivery entry form."""
-    html_path = Path(__file__).parent / "templates" / "truck_delivery_form.html"
-    return FileResponse(html_path, media_type="text/html")
-
-
 @app.get("/truck-delivery-upload", dependencies=[Depends(require_charalambides_site)])
-async def serve_truck_delivery_upload():
-    """Serve the truck milk delivery upload form."""
-    html_path = Path(__file__).parent / "templates" / "truck_delivery_upload.html"
-    return FileResponse(html_path, media_type="text/html")
-
-
 @app.get("/truck-delivery-search", dependencies=[Depends(require_charalambides_site)])
-async def serve_truck_delivery_search():
-    """Serve the truck milk delivery search / PDF report form."""
-    html_path = Path(__file__).parent / "templates" / "truck_delivery_search.html"
+async def serve_truck_deliveries():
+    """Serve the truck milk delivery interface."""
+    html_path = Path(__file__).parent / "templates" / "truck_delivery.html"
     return FileResponse(html_path, media_type="text/html")
 
 
