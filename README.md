@@ -112,7 +112,10 @@ stored clock-hour buckets, without timezone conversion or DST adjustment.
 
 The daily environmental endpoint takes a required `datasource_id` and an inclusive
 `start_date` and `end_date` of up to 366 days. It returns Cyprus calendar days
-newest first. Temperature (°C) and relative humidity (%) are averaged independently.
+newest first. Each metric (temperature in °C, relative humidity in %) has its own
+mean, sample count, minimum, maximum, and latest non-null value and timestamp.
+Across days, weight each daily mean by its metric's sample count. A day without
+readings contributes zero samples and has null statistics for that metric.
 For each reading with both values and humidity in [0, 100], Pericoli THI is
 `0.8 × T + (RH / 100) × (T − 14.4) + 46.4`. The daily THI is the mean of those
 results. Each mean has its own sample count. Missing values have a null mean and

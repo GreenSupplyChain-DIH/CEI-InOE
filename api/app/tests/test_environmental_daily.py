@@ -38,6 +38,7 @@ def environmental_db():
                 (1, '2025-10-26 01:45Z', NULL, 40),
                 (1, '2025-10-26 02:00Z', 5, NULL),
                 (1, '2025-10-26 03:00Z', 15, 101),
+                (1, '2025-10-26 04:00Z', NULL, 0),
                 (1, '2025-10-26 22:00Z', 50, 100),
                 (2, '2025-10-26 03:00Z', 90, 90)
         """))
@@ -58,12 +59,16 @@ def test_daily_means_pair_by_reading_and_keep_missing_days(client, auth_headers,
     assert first["total"] == first["total_pages"] == 2
     assert first["data"] == [{
         "datasource_id": 1, "ts": "2025-10-26", "avg_temperature": 15,
-        "avg_humidity": 53.5, "avg_thi": pytest.approx((46.4 + 53.52 + 82.88 * 2) / 4),
-        "temperature_count": 6, "temperature_observed_hours": 5, "humidity_count": 6,
+        "min_temperature": 0, "max_temperature": 30, "latest_temperature": 15, "latest_temperature_ts": "2025-10-26T03:00:00Z",
+        "min_humidity": 0, "max_humidity": 101, "latest_humidity": 0, "latest_humidity_ts": "2025-10-26T04:00:00Z",
+        "avg_humidity": pytest.approx(321 / 7), "avg_thi": pytest.approx((46.4 + 53.52 + 82.88 * 2) / 4),
+        "temperature_count": 6, "temperature_observed_hours": 5, "humidity_count": 7,
         "thi_count": 4, "thi_observed_hours": 3, "expected_hours": 25,
     }]
     assert page(2)["data"] == [{
         "datasource_id": 1, "ts": "2025-10-25", "avg_temperature": None,
+        "min_temperature": None, "max_temperature": None, "latest_temperature": None, "latest_temperature_ts": None,
+        "min_humidity": None, "max_humidity": None, "latest_humidity": None, "latest_humidity_ts": None,
         "avg_humidity": None, "avg_thi": None, "temperature_count": 0, "temperature_observed_hours": 0,
         "humidity_count": 0, "thi_count": 0, "thi_observed_hours": 0, "expected_hours": 24,
     }]

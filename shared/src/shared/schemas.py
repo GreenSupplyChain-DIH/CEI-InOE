@@ -249,11 +249,19 @@ class EnvironmentalMetricsRead(EnvironmentalMetricsBase):
 
 
 class EnvironmentalDailyAggregateRead(BaseModel):
-    """Environmental means and sample counts for one Cyprus calendar day."""
+    """Environmental measurements and coverage for one Cyprus calendar day."""
     datasource_id: int
     ts: date
     avg_temperature: Optional[float]
+    min_temperature: Optional[float]
+    max_temperature: Optional[float]
+    latest_temperature: Optional[float]
+    latest_temperature_ts: Optional[datetime]
     avg_humidity: Optional[float]
+    min_humidity: Optional[float]
+    max_humidity: Optional[float]
+    latest_humidity: Optional[float]
+    latest_humidity_ts: Optional[datetime]
     avg_thi: Optional[float]
     temperature_count: int
     temperature_observed_hours: int

@@ -55,7 +55,7 @@ def get_daily(
     page: int = 1,
     page_size: int = 100,
 ) -> tuple[list[EnvironmentalDailyAggregateRead], int]:
-    """Average readings from one sensor, including days with no readings."""
+    """Summarize readings from one sensor, including days with no readings."""
     source = db.query(Datasource.id).filter(
         Datasource.id == datasource_id,
         Datasource.data_type.in_(("weather", "environmental")),
@@ -80,7 +80,15 @@ def get_daily(
         )
         SELECT :datasource_id AS datasource_id, b.day AS ts,
                avg(e.temperature) AS avg_temperature,
+               min(e.temperature) AS min_temperature, max(e.temperature) AS max_temperature,
+               (array_agg(e.temperature ORDER BY e.timestamp DESC)
+                   FILTER (WHERE e.temperature IS NOT NULL))[1] AS latest_temperature,
+               max(e.timestamp) FILTER (WHERE e.temperature IS NOT NULL) AS latest_temperature_ts,
                avg(e.humidity) AS avg_humidity,
+               min(e.humidity) AS min_humidity, max(e.humidity) AS max_humidity,
+               (array_agg(e.humidity ORDER BY e.timestamp DESC)
+                   FILTER (WHERE e.humidity IS NOT NULL))[1] AS latest_humidity,
+               max(e.timestamp) FILTER (WHERE e.humidity IS NOT NULL) AS latest_humidity_ts,
                avg(0.8 * e.temperature + (e.humidity / 100.0)
                    * (e.temperature - 14.4) + 46.4)
                    FILTER (WHERE e.humidity BETWEEN 0 AND 100) AS avg_thi,
