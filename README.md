@@ -96,6 +96,7 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 | `GET /api/v1/energy/latest` | Latest energy reading |
 | `GET /api/v1/energy/stats` | Energy data statistics |
 | `GET /api/v1/environmental/hourly` | Environmental sensor readings |
+| `GET /api/v1/environmental/daily` | Daily temperature, humidity and THI for one sensor |
 | `GET /api/v1/environmental/latest` | Latest environmental reading |
 | `GET /api/v1/environmental/stats` | Environmental statistics |
 | `GET /api/v1/forecast/latest` | Latest forecast run as hourly forecast slots |
@@ -178,6 +179,19 @@ the request. Without a qualifying reading, values and timestamps are null and
 the tie count is zero. Daily totals and coverage include off-hour records by
 default. Pass `hourly_slots_only=true` to apply the same elapsed-hour rule to
 totals and coverage.
+
+The daily environmental endpoint takes a required `datasource_id` and an inclusive
+`start_date` and `end_date` of up to 366 days. It returns Cyprus calendar days
+newest first. Each metric (temperature in °C, relative humidity in %) has its own
+mean, sample count, minimum, maximum, and latest non-null value and timestamp.
+Across days, weight each daily mean by its metric's sample count. A day without
+readings contributes zero samples and has null statistics for that metric.
+For each reading with both values and humidity in [0, 100], Pericoli THI is
+`0.8 × T + (RH / 100) × (T − 14.4) + 46.4`. The daily THI is the mean of those
+results. Each mean has its own sample count. Missing values have a null mean and
+zero samples. `temperature_observed_hours` counts distinct hours with a temperature
+reading. `thi_observed_hours` counts distinct hours with at least one valid
+pair. `expected_hours` is the length of the local day (23, 24 or 25 hours).
 
 ---
 

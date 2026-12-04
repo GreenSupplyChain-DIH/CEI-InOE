@@ -348,6 +348,29 @@ class EnvironmentalMetricsRead(EnvironmentalMetricsBase):
     ingested_at: Optional[datetime] = None
 
 
+class EnvironmentalDailyAggregateRead(BaseModel):
+    """Environmental measurements and coverage for one Cyprus calendar day."""
+    datasource_id: int
+    ts: date
+    avg_temperature: Optional[float]
+    min_temperature: Optional[float]
+    max_temperature: Optional[float]
+    latest_temperature: Optional[float]
+    latest_temperature_ts: Optional[datetime]
+    avg_humidity: Optional[float]
+    min_humidity: Optional[float]
+    max_humidity: Optional[float]
+    latest_humidity: Optional[float]
+    latest_humidity_ts: Optional[datetime]
+    avg_thi: Optional[float]
+    temperature_count: int
+    temperature_observed_hours: int
+    humidity_count: int
+    thi_count: int
+    thi_observed_hours: int
+    expected_hours: int
+
+
 class EnvironmentalMetricsDailySummary(BaseModel):
     """Daily summary of environmental metrics."""
     measurement_date: date
@@ -611,6 +634,11 @@ class PaginatedSiteEnergyHourlyResponse(PaginatedResponse):
 
 class PaginatedSiteEnergyDailyResponse(PaginatedResponse):
     data: list[SiteEnergyDayRead]
+
+
+class PaginatedEnvironmentalDailyResponse(PaginatedResponse):
+    """Paginated daily environmental aggregates."""
+    data: list[EnvironmentalDailyAggregateRead]
 
 
 class HealthResponse(BaseModel):
