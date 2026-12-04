@@ -122,6 +122,10 @@ grafana-*
 grafana-dashboards*
 .github/copilot-instructions.md
 ansible/group_vars/nuc/vault.yml
+product_api/site_product_registry.blue_farm.yaml
+product_api/site_product_registry.charalambides.yaml
+product_api/site_product_registry.lk_farm.yaml
+product_api/site_product_registry.yaml
 
 # Documents
 *.docx

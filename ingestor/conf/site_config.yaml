@@ -77,11 +77,24 @@ sites:
     administrator_email: ymar@greensupplychain.eu
     data_sources:
       - "63d256e02c254c0009f4f4ac"
-      - "63d3a275034c250009b0d526"
       - "63d2576863f95b00090251cf"
       - "63d257e4d29ad6000aef2c8c"
-      - "63d25457d29ad6000aeee00c"
       - "63d259632c254c0009f52f40"
+      - "691adf8f17835e000a96a913"
+      - "691adf8fb38f670010e05dc6"
+      - "691adf8fd67d2b000a121c82"
+      - "63ecaef4b26aff0009f0c07b"
+      - "691adf8f784b85000bb26f55"
+      - "63e4dfa22624cc0009dc137b"
+      - "63e4e2babf547d0009ab2227"
+      - "63ec9d47fd802b000a00d130"
+      - "63e4f36a6d867a00094ef0b4"
+      - "691adf8f650a860009bd0a23"
+      - "63e4f4ebbf547d0009acf875"
+      - "63e4f2c82624cc0009de023c"
+      - "63d25b488026070009d0d8ed"
+      - "63d25b9948d88e0009215066"
       - "1737"
       - "NE=146424540"
       - openmeteo_forecast
+
