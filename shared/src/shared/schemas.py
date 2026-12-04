@@ -214,6 +214,8 @@ class EnergyDailyAggregateRead(BaseModel):
     datasource_id: int
     ts: date
     energy_kwh: Optional[float]
+    observed_hours: int
+    expected_hours: int
     quality: Literal["complete", "partial", "missing"]
     coverage_percent: float
 

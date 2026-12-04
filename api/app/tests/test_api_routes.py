@@ -266,7 +266,7 @@ def test_energy_routes(client, auth_headers, monkeypatch, db):
 
     def fake_get_daily(**kwargs):
         calls["daily"] = kwargs
-        return [energy.energy_queries.DailyEnergyAggregate(10, date(2026, 1, 1), 120.5, 24)], 1
+        return [energy.energy_queries.DailyEnergyAggregate(10, date(2026, 1, 1), 120.5, 24, 24)], 1
 
     monkeypatch.setattr(energy.energy_queries, "get_hourly", fake_get_hourly)
     monkeypatch.setattr(energy.energy_queries, "get_daily", fake_get_daily)
@@ -298,8 +298,10 @@ def test_energy_routes(client, auth_headers, monkeypatch, db):
     assert daily.status_code == 200
     assert daily.json()["data"][0] == {
         "datasource_id": 10, "ts": "2026-01-01", "energy_kwh": 120.5,
+        "observed_hours": 24, "expected_hours": 24,
         "quality": "complete", "coverage_percent": 100.0,
     }
+    assert calls["daily"]["timezone"] == "UTC"
     assert calls["daily"]["datasource_ids"] is None
 
     latest = client.get("/api/v1/energy/latest", headers=auth_headers, params={"datasource_id": 10})
@@ -328,8 +330,8 @@ def test_daily_energy_quality_pagination_and_date_limit(client, auth_headers, mo
     def fake_get_daily(**kwargs):
         calls.append(kwargs)
         return [
-            energy.energy_queries.DailyEnergyAggregate(10, date(2026, 1, 2), 3.0, 12),
-            energy.energy_queries.DailyEnergyAggregate(11, date(2026, 1, 2), None, 0),
+            energy.energy_queries.DailyEnergyAggregate(10, date(2026, 1, 2), 3.0, 12, 24),
+            energy.energy_queries.DailyEnergyAggregate(11, date(2026, 1, 2), None, 0, 24),
         ], 4
 
     monkeypatch.setattr(energy.energy_queries, "get_daily", fake_get_daily)
@@ -341,8 +343,10 @@ def test_daily_energy_quality_pagination_and_date_limit(client, auth_headers, mo
     assert response.json() == {
         "data": [
             {"datasource_id": 10, "ts": "2026-01-02", "energy_kwh": 3.0,
+             "observed_hours": 12, "expected_hours": 24,
              "quality": "partial", "coverage_percent": 50.0},
             {"datasource_id": 11, "ts": "2026-01-02", "energy_kwh": None,
+             "observed_hours": 0, "expected_hours": 24,
              "quality": "missing", "coverage_percent": 0.0},
         ],
         "total": 4, "page": 2, "page_size": 2, "total_pages": 2,

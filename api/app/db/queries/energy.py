@@ -52,6 +52,7 @@ class DailyEnergyAggregate:
     ts: date
     energy_kwh: float | None
     observed_hours: int
+    expected_hours: int
 
 
 def get_daily(
@@ -61,13 +62,15 @@ def get_daily(
     datasource_id: int | None = None,
     datasource_ids: list[int] | None = None,
     page: int = 1,
-    page_size: int = 100
+    page_size: int = 100,
+    timezone: str = "UTC",
 ) -> tuple[list[DailyEnergyAggregate], int]:
     """Aggregate hourly facts for each eligible datasource and requested day."""
     conditions = ["data_type = 'energy'", "status = 'online'"]
     days = (end_date - start_date).days + 1
-    params: dict[str, date | int | list[int]] = {
+    params: dict[str, date | int | str | list[int]] = {
         "start_date": start_date,
+        "timezone": timezone,
         "days": days,
         "offset": (page - 1) * page_size,
         "page_size": page_size,
@@ -89,25 +92,31 @@ def get_daily(
             WHERE {eligible}
             ORDER BY day DESC, d.id ASC
             OFFSET :offset LIMIT :page_size
+        ), bounds AS (
+            -- Stored timestamps are UTC. Convert each midnight separately across DST changes.
+            SELECT datasource_id, day,
+                   (CAST(day AS timestamp) AT TIME ZONE :timezone) AT TIME ZONE 'UTC' AS utc_start,
+                   (CAST(day + 1 AS timestamp) AT TIME ZONE :timezone) AT TIME ZONE 'UTC' AS utc_end
+            FROM page
         )
-        SELECT page.datasource_id, page.day AS ts,
+        SELECT b.datasource_id, b.day AS ts,
                sum(h.energy_kwh) AS energy_kwh,
-               count(DISTINCT extract(hour FROM h.ts)) AS observed_hours
-        FROM page
+               count(DISTINCT date_trunc('hour', h.ts)) AS observed_hours,
+               CAST(extract(epoch FROM b.utc_end - b.utc_start) / 3600 AS integer) AS expected_hours
+        FROM bounds AS b
         LEFT JOIN fact_energy_hourly AS h
-          ON h.datasource_id = page.datasource_id
-         AND h.ts >= CAST(page.day AS timestamp)
-         AND h.ts < CAST(page.day AS timestamp) + interval '1 day'
-        GROUP BY page.datasource_id, page.day
-        ORDER BY page.day DESC, page.datasource_id ASC
+          ON h.datasource_id = b.datasource_id
+         AND h.ts >= b.utc_start AND h.ts < b.utc_end
+        GROUP BY b.datasource_id, b.day, b.utc_start, b.utc_end
+        ORDER BY b.day DESC, b.datasource_id ASC
     """)
     if datasource_ids is not None:
         count_sql = count_sql.bindparams(bindparam("datasource_ids", expanding=True))
         daily_sql = daily_sql.bindparams(bindparam("datasource_ids", expanding=True))
 
     total = db.execute(count_sql, params).scalar_one() * days
-    rows = db.execute(daily_sql, params).all()
-    return [DailyEnergyAggregate(*row) for row in rows], total
+    rows = db.execute(daily_sql, params).mappings()
+    return [DailyEnergyAggregate(**row) for row in rows], total
 
 
 def get_latest_hourly(db: Session, datasource_id: int | None = None) -> FactEnergyHourly | None:

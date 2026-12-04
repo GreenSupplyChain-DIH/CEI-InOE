@@ -106,8 +106,11 @@ Interactive docs: **http://localhost:8000/docs** (Swagger UI)
 
 The daily energy endpoint returns datasource/day aggregates, including missing
 days, rather than stored daily records. It accepts inclusive date ranges of at
-most 366 days and an optional `datasource_id`. Coverage is based on 24 distinct
-stored clock-hour buckets, without timezone conversion or DST adjustment.
+most 366 days and an optional `datasource_id`. The reporting timezone defaults
+to `UTC`. Pass `timezone=Europe/Nicosia` for Cyprus calendar days.
+`observed_hours` counts distinct hours with readings and `expected_hours` is
+the length of the reporting day (23, 24 or 25 hours in Cyprus). These counts
+determine `quality` and `coverage_percent`.
 
 ---
 

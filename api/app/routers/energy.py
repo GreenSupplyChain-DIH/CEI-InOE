@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Query, HTTPException, Depends
 from datetime import date
+from typing import Literal
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -68,6 +69,7 @@ async def get_daily_energy(
     start_date: date = Query(..., description="Start date (inclusive)"),
     end_date: date = Query(..., description="End date (inclusive)"),
     datasource_id: int | None = Query(None, description="Filter by datasource ID"),
+    timezone: Literal["UTC", "Europe/Nicosia"] = Query("UTC", description="Timezone of the reporting day"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(
         settings.default_page_size, 
@@ -81,8 +83,8 @@ async def get_daily_energy(
     """
     Get daily energy totals from hourly readings for online energy datasources.
 
-    Days follow the stored timestamps without timezone conversion. Coverage uses
-    24 distinct clock-hour buckets; missing days have null energy.
+    Dates are inclusive in the requested timezone. Coverage counts distinct
+    measured hours against the length of the day. Missing days have null energy.
     """
     if datasource_id is not None:
         ensure_datasource_access(principal, datasource_id)
@@ -101,6 +103,7 @@ async def get_daily_energy(
         end_date=end_date,
         datasource_id=datasource_id,
         datasource_ids=None if principal.is_superuser else list(principal.allowed_datasource_ids),
+        timezone=timezone,
         page=page,
         page_size=page_size
     )
@@ -111,10 +114,12 @@ async def get_daily_energy(
                 datasource_id=r.datasource_id,
                 ts=r.ts,
                 energy_kwh=r.energy_kwh,
+                observed_hours=r.observed_hours,
+                expected_hours=r.expected_hours,
                 quality="missing" if r.observed_hours == 0 else (
-                    "complete" if r.observed_hours == 24 else "partial"
+                    "complete" if r.observed_hours == r.expected_hours else "partial"
                 ),
-                coverage_percent=100.0 * r.observed_hours / 24,
+                coverage_percent=100.0 * r.observed_hours / r.expected_hours,
             )
             for r in records
         ],
