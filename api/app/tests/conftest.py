@@ -35,6 +35,7 @@ def db() -> DummyDB:
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch, db: DummyDB) -> Iterator[TestClient]:
     monkeypatch.setattr(settings, "api_key", "test-api-key")
+    monkeypatch.setattr(settings, "active_site", "charalambides")
 
     def override_get_db() -> Iterator[DummyDB]:
         yield db

@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     # API
     api_title: str = "CEI-InOE Data API"
     api_version: str = "1.0.0"
+    active_site: str = ""
     
     # Pagination defaults
     default_page_size: int = 100

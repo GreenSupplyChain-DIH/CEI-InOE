@@ -34,7 +34,7 @@
 
         .filter-row {
             display: grid;
-            grid-template-columns: repeat(5, minmax(0, 1fr)) auto auto;
+            grid-template-columns: repeat(4, minmax(0, 1fr)) auto auto;
             gap: 14px;
             align-items: flex-end;
         }
@@ -355,10 +355,6 @@
 
         <div class="filter-row">
             <div class="form-group">
-                <label for="apiKey">API Key</label>
-                <input type="text" id="apiKey" placeholder="Your API key" autocomplete="off">
-            </div>
-            <div class="form-group">
                 <label for="startDate">Reception Date From</label>
                 <input type="date" id="startDate">
             </div>
@@ -506,23 +502,17 @@
     async function search() {
         clearMessage();
 
-        const apiKey    = document.getElementById('apiKey').value.trim();
         const startDate = document.getElementById('startDate').value;
         const endDate   = document.getElementById('endDate').value;
         const truckId   = document.getElementById('truckId').value.trim();
         const farm      = document.getElementById('farm').value;
-
-        if (!apiKey) {
-            showMessage('API Key is required.');
-            return;
-        }
 
         if (startDate && endDate && startDate > endDate) {
             showMessage('"From" date must not be after "To" date.');
             return;
         }
 
-        currentFilters = { apiKey, startDate, endDate, truckId, farm };
+        currentFilters = { startDate, endDate, truckId, farm };
 
         // Build query string
         const params = new URLSearchParams({ page: 1, page_size: 200 });
@@ -537,9 +527,7 @@
 
         try {
             // Fetch records
-            const resp = await fetch(`/api/v1/truck-deliveries/?${params}`, {
-                headers: { 'X-API-Key': apiKey },
-            });
+            const resp = await fetch(`/api/v1/truck-deliveries/?${params}`);
 
             if (!resp.ok) {
                 const err = await resp.json().catch(() => ({}));
@@ -555,9 +543,7 @@
             if (endDate)   summaryParams.append('end_date', endDate);
             if (farm)      summaryParams.append('farm', farm);
 
-            const summaryResp = await fetch(`/api/v1/truck-deliveries/summary/monthly?${summaryParams}`, {
-                headers: { 'X-API-Key': apiKey },
-            });
+            const summaryResp = await fetch(`/api/v1/truck-deliveries/summary/monthly?${summaryParams}`);
 
             let monthlySummary = [];
             if (!summaryResp.ok) {
@@ -681,12 +667,6 @@
     async function saveEdit() {
         if (!editingRecordId) return;
 
-        const apiKey = currentFilters.apiKey;
-        if (!apiKey) {
-            showMessage('API Key is required.');
-            return;
-        }
-
         const batchNumbers = document.getElementById('editBatchNumbers').value.trim();
         const batchDate = document.getElementById('editBatchDate').value;
 
@@ -701,7 +681,6 @@
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
-                    'X-API-Key': apiKey,
                 },
                 body: JSON.stringify(payload),
             });
@@ -738,7 +717,7 @@
     }
 
     // Allow pressing Enter in any filter input to trigger search
-    ['apiKey', 'startDate', 'endDate', 'truckId'].forEach(id => {
+    ['startDate', 'endDate', 'truckId'].forEach(id => {
         document.getElementById(id).addEventListener('keydown', e => {
             if (e.key === 'Enter') search();
         });

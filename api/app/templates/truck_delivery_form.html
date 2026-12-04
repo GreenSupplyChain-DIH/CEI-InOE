@@ -37,11 +37,6 @@
     <h1>🚛 Truck Milk Delivery</h1>
     <p class="subtitle">CEI-InOE Platform – Record incoming milk deliveries</p>
     <div id="message" class="message" role="status" aria-live="polite"></div>
-    <div class="form-group">
-        <label for="apiKey">Superuser API key</label>
-        <input type="password" id="apiKey" autocomplete="off" required>
-    </div>
-
     <h2 class="section-title">Add receipt (liters)</h2>
     <p class="hint">Adds a receipt to the truck/date group. The total reflects the receipts recorded so far.</p>
     <form id="receiptForm">
@@ -88,11 +83,9 @@
     }
     const value = id => document.getElementById(id).value.trim();
     async function send(method, url, body, button) {
-        const apiKey = value('apiKey');
-        if (!apiKey) { report(false, 'API key is required.'); return false; }
         button.disabled = true;
         try {
-            const headers = {'X-API-Key': apiKey};
+            const headers = {};
             if (body) headers['Content-Type'] = 'application/json';
             const response = await fetch(url, {method, headers, body: body ? JSON.stringify(body) : undefined});
             const data = response.status === 204 ? null : await response.json();

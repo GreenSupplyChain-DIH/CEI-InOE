@@ -1,6 +1,6 @@
 """CEI-InOE Data API - Main Application."""
 
-from fastapi import FastAPI, Depends
+from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from contextlib import asynccontextmanager
@@ -18,6 +18,11 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
+
+
+def require_charalambides_site() -> None:
+    if settings.active_site != "charalambides":
+        raise HTTPException(status_code=404, detail="Not found")
 
 
 @asynccontextmanager
@@ -78,7 +83,7 @@ app.add_middleware(
 # Health router is public (no auth required)
 app.include_router(health.router, tags=["Health"])
 
-# All data routers require API key
+# Data routers require an API key unless otherwise noted.
 app.include_router(
     energy.router, 
     prefix="/api/v1/energy", 
@@ -139,7 +144,7 @@ app.include_router(
     truck_deliveries.router,
     prefix="/api/v1/truck-deliveries",
     tags=["Truck Milk Deliveries"],
-    dependencies=[Depends(require_superuser)],
+    dependencies=[Depends(require_charalambides_site)],
 )
 
 app.include_router(
@@ -150,21 +155,21 @@ app.include_router(
 )
 
 
-@app.get("/truck-delivery-form")
+@app.get("/truck-delivery-form", dependencies=[Depends(require_charalambides_site)])
 async def serve_truck_delivery_form():
     """Serve the truck milk delivery entry form."""
     html_path = Path(__file__).parent / "templates" / "truck_delivery_form.html"
     return FileResponse(html_path, media_type="text/html")
 
 
-@app.get("/truck-delivery-upload")
+@app.get("/truck-delivery-upload", dependencies=[Depends(require_charalambides_site)])
 async def serve_truck_delivery_upload():
     """Serve the truck milk delivery upload form."""
     html_path = Path(__file__).parent / "templates" / "truck_delivery_upload.html"
     return FileResponse(html_path, media_type="text/html")
 
 
-@app.get("/truck-delivery-search")
+@app.get("/truck-delivery-search", dependencies=[Depends(require_charalambides_site)])
 async def serve_truck_delivery_search():
     """Serve the truck milk delivery search / PDF report form."""
     html_path = Path(__file__).parent / "templates" / "truck_delivery_search.html"

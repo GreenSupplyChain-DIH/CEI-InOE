@@ -409,8 +409,15 @@ def test_remove_last_receipt_leaves_empty_group_that_can_be_reused(client, auth_
     assert group_state(delivery_db) == (1, Decimal("7"), {Decimal("7")})
 
 
-def test_receipt_endpoints_require_superuser(client, delivery_db):
+def test_truck_delivery_workflows_without_api_key(client, delivery_db):
+    assert upload(client, {}, source_rows()).status_code == 200
+    result = client.get("/api/v1/truck-deliveries/")
+    assert result.status_code == 200
+    assert result.json()["total"] == 5
+    assert client.get("/api/v1/truck-deliveries/summary/monthly").status_code == 200
+    record_id = result.json()["data"][0]["id"]
+    assert client.patch(f"/api/v1/truck-deliveries/{record_id}", json={"silo_number": 1}).status_code == 200
     payload = {"reception_date": "2026-11-23", "truck_id": "T", "receipt_number": "r",
                "producer_name": "P", "cow_milk_liters": "1"}
-    assert client.post("/api/v1/truck-deliveries/receipts", json=payload).status_code in (401, 403)
-    assert client.delete("/api/v1/truck-deliveries/receipts/r").status_code in (401, 403)
+    assert client.post("/api/v1/truck-deliveries/receipts", json=payload).status_code == 201
+    assert client.delete("/api/v1/truck-deliveries/receipts/r").status_code == 204

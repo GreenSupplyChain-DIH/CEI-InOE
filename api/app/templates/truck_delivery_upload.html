@@ -25,8 +25,6 @@
         only once. Multiple trips by the same vehicle on the same day are combined. To add a forgotten
         receipt or remove one, use the <a href="/truck-delivery-form">delivery form</a>.</p>
     <form id="uploadForm">
-        <label for="apiKey">Superuser API key</label>
-        <input id="apiKey" type="password" autocomplete="off" required>
         <label for="file">Receipt export</label>
         <input id="file" type="file" accept=".csv,.xlsx,.xls" required>
         <button id="submit" type="submit">Upload deliveries</button>
@@ -48,7 +46,6 @@
         try {
             const response = await fetch('/api/v1/truck-deliveries/upload', {
                 method: 'POST',
-                headers: { 'X-API-Key': document.getElementById('apiKey').value.trim() },
                 body
             });
             const data = await response.json();
