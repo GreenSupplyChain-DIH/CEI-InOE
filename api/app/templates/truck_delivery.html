@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>CEI-InOE – Truck Milk Delivery Records</title>
+    <title>CEI-InOE – Truck Milk Deliveries</title>
     <style>
         /* ── Base ──────────────────────────────────────────────────────── */
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -20,6 +20,34 @@
             margin: 0 auto;
         }
 
+        .ui-header, .entry-card {
+            background: #fff;
+            border-radius: 16px;
+            box-shadow: 0 16px 48px rgba(0,0,0,0.22);
+            padding: 28px 30px;
+            margin-bottom: 24px;
+        }
+        .ui-header .subtitle { margin-bottom: 16px; }
+        .section-nav { display: flex; flex-wrap: wrap; gap: 10px; }
+        .section-nav a {
+            color: #15552f; background: #e8f5ee; border-radius: 8px;
+            padding: 10px 14px; font-size: 14px; font-weight: 600; text-decoration: none;
+        }
+        .section-nav a:hover, .section-nav a:focus-visible { background: #c8e6d4; }
+        .entry-card h2, .filter-card h2 { color: #1a3c28; font-size: 20px; margin-bottom: 10px; }
+        .entry-card p { color: #555; line-height: 1.5; margin-bottom: 14px; }
+        .entry-card .warning { background: #fff4d6; color: #614b10; padding: 12px; border-radius: 8px; }
+        .entry-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+        .entry-card .form-group { margin-bottom: 14px; }
+        .entry-card input, .entry-card select {
+            width: 100%; padding: 9px 12px; border: 2px solid #d8e8df;
+            border-radius: 8px; font: inherit; background: #fafffe;
+        }
+        .entry-card button { margin-top: 4px; }
+        .entry-card .subsection { margin-top: 26px; border-top: 1px solid #d8e8df; padding-top: 20px; }
+        .entry-card .message.success { background: #d4edda; color: #155724; }
+        [hidden] { display: none !important; }
+
         /* ── Filter card ───────────────────────────────────────────────── */
         .filter-card {
             background: #fff;
@@ -34,7 +62,7 @@
 
         .filter-row {
             display: grid;
-            grid-template-columns: 1fr 1fr 1fr auto auto;
+            grid-template-columns: repeat(4, minmax(0, 1fr)) auto auto;
             gap: 14px;
             align-items: flex-end;
         }
@@ -50,7 +78,8 @@
         }
 
         input[type="date"],
-        input[type="text"] {
+        input[type="text"],
+        .filter-row select {
             padding: 9px 12px;
             border: 2px solid #d8e8df;
             border-radius: 8px;
@@ -58,7 +87,7 @@
             background: #fafffe;
             transition: border-color 0.2s, box-shadow 0.2s;
         }
-        input:focus {
+        input:focus, .filter-row select:focus {
             outline: none;
             border-color: #1a6b3c;
             box-shadow: 0 0 0 3px rgba(26,107,60,0.12);
@@ -210,6 +239,7 @@
                 padding: 0;
             }
             .filter-card { box-shadow: none; border: 1px solid #ccc; page-break-after: avoid; }
+            .ui-header, .entry-card { display: none !important; }
             .btn, .btn-pdf, #btnSearch { display: none !important; }
             .results-card { box-shadow: none; border: 1px solid #ccc; display: block !important; }
             .print-header { display: block !important; }
@@ -337,7 +367,8 @@
         }
         @media (max-width: 480px) {
             .filter-row { grid-template-columns: 1fr; }
-            .filter-card, .results-card { padding: 20px; }
+            .entry-grid { grid-template-columns: 1fr; }
+            .ui-header, .entry-card, .filter-card, .results-card { padding: 20px; }
             .table-wrap { overflow-x: auto; }
         }
     </style>
@@ -345,18 +376,80 @@
 <body>
 <div class="page-wrapper">
 
-    <!-- Filter card -->
-    <div class="filter-card">
-        <h1>🚛 Truck Milk Delivery Records</h1>
-        <p class="subtitle">CEI-InOE Platform – Search and export delivery records</p>
+    <header class="ui-header">
+        <h1>🚛 Truck Milk Deliveries</h1>
+        <p class="subtitle">Upload receipts, manage individual entries, and search delivery records.</p>
+        <nav class="section-nav" aria-label="Delivery sections">
+            <a href="#upload">Upload file</a>
+            <a href="#receipts">Add or remove receipt</a>
+            <a href="#search">Search and reports</a>
+        </nav>
+    </header>
 
-        <div id="message" class="message"></div>
+    <section class="entry-card" id="upload" aria-labelledby="uploadTitle">
+        <h2 id="uploadTitle">Upload receipts</h2>
+        <p>Upload an Excel (.xlsx or .xls) or UTF-8 semicolon CSV receipt export, up to 10 MiB.
+            Every producer's receipt is saved in liters.</p>
+        <p class="warning">A duplicate receipt number rejects the whole file. Upload each receipt only once.
+            Trips by the same vehicle on the same day are combined.</p>
+        <form id="uploadForm">
+            <div class="form-group">
+                <label for="file">Receipt export</label>
+                <input id="file" type="file" accept=".csv,.xlsx,.xls" required>
+            </div>
+            <button class="btn btn-search" id="uploadBtn" type="submit">Upload deliveries</button>
+        </form>
+        <div id="uploadMessage" class="message" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="entry-card" id="receipts" aria-labelledby="receiptTitle">
+        <h2 id="receiptTitle">Add receipt (liters)</h2>
+        <p>Add a receipt to a truck/date group. The total reflects the receipts recorded so far.</p>
+        <div id="receiptMessage" class="message" role="status" aria-live="polite"></div>
+        <form id="receiptForm">
+            <div class="entry-grid">
+                <div class="form-group"><label for="receipt_date">Reception date</label><input type="date" id="receipt_date" required></div>
+                <div class="form-group"><label for="receipt_truck">Truck / vehicle</label><input type="text" id="receipt_truck" maxlength="64" required></div>
+                <div class="form-group"><label for="receipt_no">Receipt number</label><input type="text" id="receipt_no" maxlength="64" required></div>
+                <div class="form-group"><label for="receipt_liters">Cow milk (liters)</label><input type="number" id="receipt_liters" min="0.01" step="0.01" required></div>
+                <div class="form-group">
+                    <label for="receipt_producer">Producer</label>
+                    <select id="receipt_producer">
+                        <option value="Κ.& N. ΚΑΛΛΕΝΟΣ ΦΑΡΜΑ ΛΤΔ">Blue Farm</option>
+                        <option value="L.K. DAIRY FARM LTD">LK Farm</option>
+                        <option value="">Other producer</option>
+                    </select>
+                </div>
+                <div class="form-group" id="receiptOtherWrap" hidden>
+                    <label for="receipt_other">Producer name</label><input type="text" id="receipt_other" maxlength="255">
+                </div>
+                <div class="form-group">
+                    <label for="silo">Silo (optional)</label>
+                    <select id="silo"><option value="">Unknown</option><option value="0">Other</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>
+                </div>
+                <div class="form-group"><label for="batchNumbers">Production batch numbers (optional)</label><input type="text" id="batchNumbers"></div>
+                <div class="form-group"><label for="batchDate">Batch produced date (optional)</label><input type="date" id="batchDate"></div>
+            </div>
+            <button class="btn btn-search" type="submit" id="receiptBtn">Add receipt</button>
+        </form>
+        <div class="subsection">
+            <h2>Remove receipt</h2>
+            <p>Removing a receipt also removes its silo and batch details. A liter group's total is updated.</p>
+            <form id="removeForm">
+                <div class="form-group"><label for="remove_receipt">Receipt number</label><input type="text" id="remove_receipt" maxlength="64" required></div>
+                <button class="btn btn-search" type="submit" id="removeBtn">Remove receipt</button>
+            </form>
+        </div>
+    </section>
+
+    <!-- Filter card -->
+    <div class="filter-card" id="search">
+        <h2>Search and reports</h2>
+        <p class="subtitle">Search delivery records, edit storage details, and export a PDF.</p>
+
+        <div id="message" class="message" role="status" aria-live="polite"></div>
 
         <div class="filter-row">
-            <div class="form-group">
-                <label for="apiKey">API Key</label>
-                <input type="text" id="apiKey" placeholder="Your API key" autocomplete="off">
-            </div>
             <div class="form-group">
                 <label for="startDate">Reception Date From</label>
                 <input type="date" id="startDate">
@@ -368,6 +461,14 @@
             <div class="form-group">
                 <label for="truckId">Truck / Vehicle No.</label>
                 <input type="text" id="truckId" placeholder="e.g. TRK-001">
+            </div>
+            <div class="form-group">
+                <label for="farm">Farm</label>
+                <select id="farm">
+                    <option value="blue" selected>Blue Farm</option>
+                    <option value="lk">LK Farm</option>
+                    <option value="">All producers</option>
+                </select>
             </div>
             <button class="btn btn-search" id="btnSearch" onclick="search()">Search</button>
             <button class="btn btn-pdf" id="btnPdf" disabled onclick="exportPdf()">⬇ PDF</button>
@@ -401,9 +502,9 @@
                         <th>Truck / Vehicle No.</th>
                         <th>Receipt No.</th>
                         <th>Farm of Origin</th>
-                        <th>Cow's Milk Delivered (kg)</th>
-                        <th>Total Cow's Milk in Truck (kg)</th>
-                        <th>Total Milk in Truck (kg)</th>
+                        <th>Cow's Milk Delivered</th>
+                        <th>Total Cow's Milk in Truck</th>
+                        <th>Total Milk in Truck</th>
                         <th>Silo</th>
                         <th>Production Batch No.(s)</th>
                         <th>Date Batch Produced</th>
@@ -422,7 +523,17 @@
     <!-- Edit Modal -->
     <div class="modal-overlay" id="editModal">
         <div class="modal-content">
-            <div class="modal-header">Edit Production Batch Info</div>
+            <div class="modal-header">Edit Storage and Production Batch Info</div>
+            <div class="form-group">
+                <label for="editSilo">Silo</label>
+                <select id="editSilo">
+                    <option value="">Unknown</option>
+                    <option value="0">Other</option>
+                    <option value="1">1</option>
+                    <option value="2">2</option>
+                    <option value="3">3</option>
+                </select>
+            </div>
             <div class="form-group">
                 <label for="editBatchNumbers">Production Batch Number(s)</label>
                 <input type="text" id="editBatchNumbers" placeholder="e.g. B2026-001, B2026-002">
@@ -442,6 +553,106 @@
 </div>
 
 <script>
+    const sectionByPath = {
+        '/truck-delivery-upload': 'upload',
+        '/truck-delivery-form': 'receipts',
+        '/truck-delivery-search': 'search',
+    };
+    if (!location.hash && sectionByPath[location.pathname]) {
+        document.getElementById(sectionByPath[location.pathname]).scrollIntoView();
+    }
+
+    const value = id => document.getElementById(id).value.trim();
+    function showEntryMessage(id, ok, text) {
+        const element = document.getElementById(id);
+        element.className = `message ${ok ? 'success' : 'error'} show`;
+        element.textContent = text;
+    }
+    async function sendReceipt(method, url, body, button) {
+        button.disabled = true;
+        try {
+            const headers = {};
+            if (body) headers['Content-Type'] = 'application/json';
+            const response = await fetch(url, {method, headers, body: body ? JSON.stringify(body) : undefined});
+            const data = response.status === 204 ? null : await response.json();
+            if (!response.ok) {
+                const detail = typeof data?.detail === 'string' ? data.detail : JSON.stringify(data?.detail || data);
+                throw new Error(detail || `HTTP ${response.status}`);
+            }
+            return true;
+        } catch (error) {
+            showEntryMessage('receiptMessage', false, `Error: ${error.message}`);
+            return false;
+        } finally {
+            button.disabled = false;
+        }
+    }
+    function invalidateSearch() {
+        if (document.getElementById('resultsCard').classList.contains('show')) {
+            document.getElementById('resultsCard').classList.remove('show');
+            document.getElementById('btnPdf').disabled = true;
+            showMessage('Delivery records changed. Search again to refresh the results.', 'info');
+        }
+    }
+    document.getElementById('uploadForm').addEventListener('submit', async event => {
+        event.preventDefault();
+        const button = document.getElementById('uploadBtn');
+        const body = new FormData();
+        body.append('file', document.getElementById('file').files[0]);
+        button.disabled = true;
+        showEntryMessage('uploadMessage', true, 'Uploading and validating…');
+        try {
+            const response = await fetch('/api/v1/truck-deliveries/upload', {method: 'POST', body});
+            const data = await response.json();
+            if (!response.ok) {
+                const detail = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
+                throw new Error(detail || `HTTP ${response.status}`);
+            }
+            showEntryMessage('uploadMessage', true, `Added ${data.inserted} receipts in ${data.groups} vehicle/date groups.`);
+            invalidateSearch();
+        } catch (error) {
+            showEntryMessage('uploadMessage', false, `Upload failed: ${error.message}`);
+        } finally {
+            button.disabled = false;
+        }
+    });
+    const producer = document.getElementById('receipt_producer');
+    producer.addEventListener('change', () => {
+        document.getElementById('receiptOtherWrap').hidden = producer.value !== '';
+        document.getElementById('receipt_other').required = producer.value === '';
+    });
+    document.getElementById('receiptForm').addEventListener('submit', async event => {
+        event.preventDefault();
+        const name = producer.value || value('receipt_other');
+        if (!value('receipt_truck') || !value('receipt_no') || !name) {
+            showEntryMessage('receiptMessage', false, 'Truck, receipt number and producer are required.');
+            return;
+        }
+        const payload = {
+            reception_date: value('receipt_date'), truck_id: value('receipt_truck'),
+            receipt_number: value('receipt_no'), producer_name: name,
+            cow_milk_liters: value('receipt_liters'), silo_number: value('silo') === '' ? null : Number(value('silo')),
+            production_batch_numbers: value('batchNumbers') || null, batch_produced_date: value('batchDate') || null,
+        };
+        if (await sendReceipt('POST', '/api/v1/truck-deliveries/receipts', payload, document.getElementById('receiptBtn'))) {
+            showEntryMessage('receiptMessage', true, `Receipt ${payload.receipt_number} added.`);
+            document.getElementById('receipt_no').value = '';
+            document.getElementById('receipt_liters').value = '';
+            invalidateSearch();
+        }
+    });
+    document.getElementById('removeForm').addEventListener('submit', async event => {
+        event.preventDefault();
+        const number = value('remove_receipt');
+        if (!number) { showEntryMessage('receiptMessage', false, 'Receipt number is required.'); return; }
+        if (!confirm(`Remove receipt ${number}, including its silo and batch details?`)) return;
+        if (await sendReceipt('DELETE', `/api/v1/truck-deliveries/receipts/${encodeURIComponent(number)}`, null, document.getElementById('removeBtn'))) {
+            showEntryMessage('receiptMessage', true, `Receipt ${number} removed.`);
+            document.getElementById('remove_receipt').value = '';
+            invalidateSearch();
+        }
+    });
+
     // ── Helpers ────────────────────────────────────────────────────────────────
 
     function fmtDate(iso) {
@@ -453,6 +664,17 @@
     function fmtNum(v) {
         if (v == null) return '—';
         return parseFloat(v).toLocaleString('el-GR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, ch =>
+            ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
+    }
+
+    function fmtQuantity(kg, liters) {
+        if (kg != null) return `${fmtNum(kg)} kg`;
+        if (liters != null) return `${fmtNum(liters)} L`;
+        return '—';
     }
 
     function showMessage(text, type = 'error') {
@@ -476,28 +698,24 @@
     async function search() {
         clearMessage();
 
-        const apiKey    = document.getElementById('apiKey').value.trim();
         const startDate = document.getElementById('startDate').value;
         const endDate   = document.getElementById('endDate').value;
         const truckId   = document.getElementById('truckId').value.trim();
-
-        if (!apiKey) {
-            showMessage('API Key is required.');
-            return;
-        }
+        const farm      = document.getElementById('farm').value;
 
         if (startDate && endDate && startDate > endDate) {
             showMessage('"From" date must not be after "To" date.');
             return;
         }
 
-        currentFilters = { apiKey, startDate, endDate, truckId };
+        currentFilters = { startDate, endDate, truckId, farm };
 
         // Build query string
         const params = new URLSearchParams({ page: 1, page_size: 200 });
         if (startDate) params.append('start_date', startDate);
         if (endDate)   params.append('end_date', endDate);
         if (truckId)   params.append('truck_id', truckId);
+        if (farm)      params.append('farm', farm);
 
         document.getElementById('spinnerWrap').classList.add('show');
         document.getElementById('resultsCard').classList.remove('show');
@@ -505,9 +723,7 @@
 
         try {
             // Fetch records
-            const resp = await fetch(`/api/v1/truck-deliveries/?${params}`, {
-                headers: { 'X-API-Key': apiKey },
-            });
+            const resp = await fetch(`/api/v1/truck-deliveries/?${params}`);
 
             if (!resp.ok) {
                 const err = await resp.json().catch(() => ({}));
@@ -521,17 +737,18 @@
             const summaryParams = new URLSearchParams();
             if (startDate) summaryParams.append('start_date', startDate);
             if (endDate)   summaryParams.append('end_date', endDate);
+            if (farm)      summaryParams.append('farm', farm);
 
-            const summaryResp = await fetch(`/api/v1/truck-deliveries/summary/monthly?${summaryParams}`, {
-                headers: { 'X-API-Key': apiKey },
-            });
+            const summaryResp = await fetch(`/api/v1/truck-deliveries/summary/monthly?${summaryParams}`);
 
             let monthlySummary = [];
-            if (summaryResp.ok) {
-                monthlySummary = await summaryResp.json();
+            if (!summaryResp.ok) {
+                const err = await summaryResp.json();
+                throw new Error(err.detail || `HTTP ${summaryResp.status}`);
             }
+            monthlySummary = await summaryResp.json();
 
-            renderTable(lastRecords, data.total, { startDate, endDate, truckId });
+            renderTable(lastRecords, data.total, { startDate, endDate, truckId, farm });
             renderMonthlySummary(monthlySummary);
 
         } catch (err) {
@@ -566,14 +783,14 @@
                 tr.innerHTML = `
                     <td>${i + 1}</td>
                     <td>${fmtDate(r.reception_date)}</td>
-                    <td>${r.truck_id}</td>
-                    <td>${r.receipt_number}</td>
-                    <td>${r.farm_of_origin}</td>
-                    <td style="text-align:right">${fmtNum(r.cow_milk_delivered_kg)}</td>
-                    <td style="text-align:right">${fmtNum(r.total_cow_milk_in_truck_kg)}</td>
-                    <td style="text-align:right">${fmtNum(r.total_milk_in_truck_kg)}</td>
-                    <td><span class="silo-badge silo-${r.silo_number}">Silo ${r.silo_number === 0 ? 'Other' : r.silo_number}</span></td>
-                    <td>${r.production_batch_numbers || '—'}</td>
+                    <td>${escapeHtml(r.truck_id)}</td>
+                    <td>${escapeHtml(r.receipt_number)}</td>
+                    <td>${escapeHtml(r.farm_of_origin)}</td>
+                    <td style="text-align:right">${fmtQuantity(r.cow_milk_delivered_kg, r.cow_milk_delivered_liters)}</td>
+                    <td style="text-align:right">${fmtQuantity(r.total_cow_milk_in_truck_kg, r.total_cow_milk_in_truck_liters)}</td>
+                    <td style="text-align:right">${fmtQuantity(r.total_milk_in_truck_kg, r.total_milk_in_truck_liters)}</td>
+                    <td>${r.silo_number == null ? '—' : `Silo ${r.silo_number === 0 ? 'Other' : escapeHtml(r.silo_number)}`}</td>
+                    <td>${escapeHtml(r.production_batch_numbers || '—')}</td>
                     <td>${fmtDate(r.batch_produced_date)}</td>
                     <td class="no-print"><button class="edit-btn" onclick="openEditModal(${r.id})">✎ Edit</button></td>
                 `;
@@ -592,6 +809,7 @@
             parts.push(`Period: ${filters.startDate ? fmtDate(filters.startDate) : '—'} → ${filters.endDate ? fmtDate(filters.endDate) : '—'}`);
         }
         if (filters.truckId) parts.push(`Truck: ${filters.truckId}`);
+        if (filters.farm) parts.push(`Farm: ${filters.farm === 'blue' ? 'Blue Farm' : 'LK Farm'}`);
         document.getElementById('printHeader').textContent =
             `CEI-InOE – Truck Milk Delivery Records | Generated: ${new Date().toLocaleString('el-GR')}` +
             (parts.length ? ` | Filters: ${parts.join(', ')}` : '');
@@ -614,8 +832,8 @@
             const div = document.createElement('div');
             div.className = 'summary-item';
             div.innerHTML = `
-                <div class="summary-item-label">${monthName} – ${item.farm_of_origin}</div>
-                <div class="summary-item-value">${fmtNum(item.total_milk_kg)} kg</div>
+                <div class="summary-item-label">${escapeHtml(monthName)} – ${escapeHtml(item.farm_of_origin)}</div>
+                <div class="summary-item-value">${[item.total_milk_kg == null ? null : `${fmtNum(item.total_milk_kg)} kg`, item.total_milk_liters == null ? null : `${fmtNum(item.total_milk_liters)} L`].filter(Boolean).join(' / ')}</div>
                 <div class="summary-item-label" style="margin-top:4px;font-size:10px;">${item.delivery_count} ${item.delivery_count === 1 ? 'delivery' : 'deliveries'}</div>
             `;
             grid.appendChild(div);
@@ -633,6 +851,7 @@
         editingRecordId = recordId;
         document.getElementById('editBatchNumbers').value = record.production_batch_numbers || '';
         document.getElementById('editBatchDate').value = record.batch_produced_date || '';
+        document.getElementById('editSilo').value = record.silo_number == null ? '' : String(record.silo_number);
         document.getElementById('editModal').classList.add('show');
     }
 
@@ -644,16 +863,12 @@
     async function saveEdit() {
         if (!editingRecordId) return;
 
-        const apiKey = currentFilters.apiKey;
-        if (!apiKey) {
-            showMessage('API Key is required.');
-            return;
-        }
-
         const batchNumbers = document.getElementById('editBatchNumbers').value.trim();
         const batchDate = document.getElementById('editBatchDate').value;
 
         const payload = {};
+        const silo = document.getElementById('editSilo').value;
+        payload.silo_number = silo === '' ? null : Number(silo);
         if (batchNumbers) payload.production_batch_numbers = batchNumbers;
         if (batchDate) payload.batch_produced_date = batchDate;
 
@@ -662,7 +877,6 @@
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
-                    'X-API-Key': apiKey,
                 },
                 body: JSON.stringify(payload),
             });
@@ -699,7 +913,7 @@
     }
 
     // Allow pressing Enter in any filter input to trigger search
-    ['apiKey', 'startDate', 'endDate', 'truckId'].forEach(id => {
+    ['startDate', 'endDate', 'truckId'].forEach(id => {
         document.getElementById(id).addEventListener('keydown', e => {
             if (e.key === 'Enter') search();
         });

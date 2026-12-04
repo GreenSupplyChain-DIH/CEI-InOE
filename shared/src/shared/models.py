@@ -26,6 +26,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     UniqueConstraint,
+    CheckConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
@@ -866,6 +867,20 @@ class StagingSolarKpi(Base):
 # Truck Milk Delivery
 # =============================================================================
 
+class TruckMilkDeliveryImportGroup(Base):
+    """Running liter total for the receipts of a vehicle/date group."""
+    __tablename__ = "truck_milk_delivery_import_group"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    reception_date: Mapped[date] = mapped_column(Date, nullable=False)
+    truck_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    total_cow_milk_liters: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    __table_args__ = (
+        UniqueConstraint("reception_date", "truck_id", name="uq_truck_import_group_date_truck"),
+    )
+
+
 class TruckMilkDelivery(Base):
     """Records milk deliveries received from farms by truck."""
     __tablename__ = "truck_milk_delivery"
@@ -883,15 +898,21 @@ class TruckMilkDelivery(Base):
                                                  comment="Name / identifier of the originating farm")
 
     # Quantities
-    cow_milk_delivered_kg: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False,
+    cow_milk_delivered_kg: Mapped[Optional[float]] = mapped_column(Numeric(10, 2), nullable=True,
                                                           comment="Cow's milk delivered by this trip (kg)")
-    total_cow_milk_in_truck_kg: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False,
+    total_cow_milk_in_truck_kg: Mapped[Optional[float]] = mapped_column(Numeric(10, 2), nullable=True,
                                                                comment="Total cow's milk in truck (kg)")
-    total_milk_in_truck_kg: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False,
+    total_milk_in_truck_kg: Mapped[Optional[float]] = mapped_column(Numeric(10, 2), nullable=True,
                                                            comment="Total milk in truck (all species) (kg)")
+    cow_milk_delivered_liters: Mapped[Optional[float]] = mapped_column(Numeric(12, 2))
+    total_cow_milk_in_truck_liters: Mapped[Optional[float]] = mapped_column(Numeric(12, 2))
+    total_milk_in_truck_liters: Mapped[Optional[float]] = mapped_column(Numeric(12, 2))
+    import_group_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("truck_milk_delivery_import_group.id"), nullable=True
+    )
 
     # Storage
-    silo_number: Mapped[int] = mapped_column(Integer, nullable=False,
+    silo_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True,
                                               comment="Silo where milk was stored (1 or 2)")
 
     # Production batch (filled when batch is produced)
@@ -910,6 +931,15 @@ class TruckMilkDelivery(Base):
         Index("idx_truck_delivery_truck", "truck_id"),
         Index("idx_truck_delivery_receipt", "receipt_number"),
         UniqueConstraint("receipt_number", name="uq_truck_delivery_receipt"),
+        CheckConstraint(
+            "(cow_milk_delivered_kg IS NOT NULL AND total_cow_milk_in_truck_kg IS NOT NULL "
+            "AND total_milk_in_truck_kg IS NOT NULL AND cow_milk_delivered_liters IS NULL "
+            "AND total_cow_milk_in_truck_liters IS NULL AND total_milk_in_truck_liters IS NULL) OR "
+            "(cow_milk_delivered_kg IS NULL AND total_cow_milk_in_truck_kg IS NULL "
+            "AND total_milk_in_truck_kg IS NULL AND cow_milk_delivered_liters IS NOT NULL "
+            "AND total_cow_milk_in_truck_liters IS NOT NULL)",
+            name="ck_truck_delivery_quantity_unit",
+        ),
     )
 
 

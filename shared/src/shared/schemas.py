@@ -6,6 +6,7 @@ Uses ConfigDict(from_attributes=True) to auto-convert from ORM objects.
 """
 
 from datetime import datetime, date
+from decimal import Decimal
 from typing import Optional, Any, Literal
 from uuid import UUID
 
@@ -499,26 +500,6 @@ class HealthResponse(BaseModel):
 
 
 # =============================================================================
-# Data Upload Schemas
-# =============================================================================
-
-class DataUploadRequest(BaseModel):
-    """Schema for data upload form submission (non-file fields)."""
-    field1: Optional[str] = Field(None, description="Placeholder field 1")
-    field2: Optional[str] = Field(None, description="Placeholder field 2")
-
-
-class DataUploadResponse(BaseModel):
-    """Response after successful data upload."""
-    success: bool
-    message: str
-    batch_id: Optional[UUID] = None
-    filename: Optional[str] = None
-    file_size_bytes: Optional[int] = None
-    fields: Optional[dict[str, Any]] = None
-
-
-# =============================================================================
 # Truck Milk Delivery Schemas
 # =============================================================================
 
@@ -539,6 +520,18 @@ class TruckMilkDeliveryCreate(TruckMilkDeliveryBase):
     pass
 
 
+class TruckMilkReceiptAdd(BaseModel):
+    """A single receipt, in liters, for any producer."""
+    reception_date: date
+    truck_id: str = Field(..., min_length=1, max_length=64)
+    receipt_number: str = Field(..., min_length=1, max_length=64)
+    producer_name: str = Field(..., min_length=1, max_length=255)
+    cow_milk_liters: Decimal = Field(..., gt=0, max_digits=12, decimal_places=2)
+    silo_number: Optional[int] = Field(None, ge=0, le=3)
+    production_batch_numbers: Optional[str] = None
+    batch_produced_date: Optional[date] = None
+
+
 class TruckMilkDeliveryUpdate(BaseModel):
     reception_date: Optional[date] = None
     truck_id: Optional[str] = Field(None, min_length=1, max_length=64)
@@ -547,7 +540,7 @@ class TruckMilkDeliveryUpdate(BaseModel):
     cow_milk_delivered_kg: Optional[float] = Field(None, gt=0)
     total_cow_milk_in_truck_kg: Optional[float] = Field(None, gt=0)
     total_milk_in_truck_kg: Optional[float] = Field(None, gt=0)
-    silo_number: Optional[int] = Field(None, ge=1, le=2)
+    silo_number: Optional[int] = Field(None, ge=0, le=3)
     production_batch_numbers: Optional[str] = None
     batch_produced_date: Optional[date] = None
 
@@ -555,6 +548,13 @@ class TruckMilkDeliveryUpdate(BaseModel):
 class TruckMilkDeliveryRead(TruckMilkDeliveryBase):
     model_config = ConfigDict(from_attributes=True)
 
+    cow_milk_delivered_kg: Optional[float] = None
+    total_cow_milk_in_truck_kg: Optional[float] = None
+    total_milk_in_truck_kg: Optional[float] = None
+    cow_milk_delivered_liters: Optional[float] = None
+    total_cow_milk_in_truck_liters: Optional[float] = None
+    total_milk_in_truck_liters: Optional[float] = None
+    silo_number: Optional[int] = None
     id: int
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None

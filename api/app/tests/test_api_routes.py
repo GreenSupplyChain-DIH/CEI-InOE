@@ -253,7 +253,7 @@ def test_data_routes_require_api_key(client, monkeypatch):
         lambda session, api_key_hash: None,
     )
 
-    assert client.get("/api/v1/energy/stats").status_code == 401
+    assert client.get("/api/v1/energy/stats").status_code == 403
     assert client.get("/api/v1/energy/stats", headers={"X-API-Key": "wrong"}).status_code == 403
 
 

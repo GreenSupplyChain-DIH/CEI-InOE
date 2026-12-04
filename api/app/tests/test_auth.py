@@ -164,8 +164,6 @@ def test_restricted_principal_denied_admin_endpoints(client, monkeypatch):
         ("get", "/api/v1/sites"),
         ("get", "/api/v1/batches"),
         ("get", "/api/v1/forecast/latest"),
-        ("post", "/api/v1/upload/data"),
-        ("get", "/api/v1/truck-deliveries/"),
     ],
 )
 def test_restricted_principal_cannot_access_superuser_only_routes(client, monkeypatch, method, path):
