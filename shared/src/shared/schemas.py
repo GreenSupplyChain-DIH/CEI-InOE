@@ -7,10 +7,11 @@ Uses ConfigDict(from_attributes=True) to auto-convert from ORM objects.
 
 from datetime import datetime, date
 from decimal import Decimal
+from math import isfinite
 from typing import Optional, Any, Literal
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from shared.models import SiteType
 
@@ -192,6 +193,97 @@ class EnergyHourlyRead(EnergyHourlyBase):
     ingested_at: Optional[datetime] = None
 
 
+class SiteEnergyHourRead(BaseModel):
+    """Available consumption and meter coverage for one hour at a site."""
+    ts: datetime
+    energy_kwh: Optional[float]
+    observed_meters: int
+    expected_meters: int
+
+
+class SiteEnergyDayRead(BaseModel):
+    """Available consumption and meter-hour coverage for one Cyprus calendar day."""
+    ts: date
+    energy_kwh: Optional[float]
+    observed_meter_hours: int
+    expected_meter_hours: int
+
+
+class MeterEnergyTotalRead(BaseModel):
+    datasource_id: int
+    energy_kwh: Optional[float]
+
+
+class EnergyMeterComparisonRead(BaseModel):
+    """Meter totals over the same set of measured Cyprus hours."""
+    shared_hours: int
+    expected_hours: int
+    meters: list[MeterEnergyTotalRead]
+
+
+class SitePeakDayRead(BaseModel):
+    ts: date
+    complete_hours: int
+    expected_hours: int
+    peak_kwh: Optional[float]
+    peak_hours: list[int]
+
+
+class WeekdayPeakHourRead(BaseModel):
+    weekday: int
+    hour: int
+    count: int
+    days: int
+
+
+class PeakHoursByWeekdayRead(BaseModel):
+    complete_days: int
+    flat_days: int
+    points: list[WeekdayPeakHourRead]
+    daily: list[SitePeakDayRead]
+
+
+EnergyTrendInterval = Literal["monthly", "seasonal"]
+
+
+class EnergyTrendBucketRead(BaseModel):
+    bucket_start: date
+    first_date: date
+    last_date: date
+    complete_days: int
+    expected_days: int
+    total_kwh: Optional[float]
+    average_daily_kwh: Optional[float]
+
+
+class EnergyConsumptionTrendsRead(BaseModel):
+    interval: EnergyTrendInterval
+    complete_days: int
+    expected_days: int
+    buckets: list[EnergyTrendBucketRead]
+
+
+class HerdEnergyPairRead(BaseModel):
+    ts: date
+    energy_kwh: float
+    estimated_herd_kg: float
+
+
+class ExcludedHerdEnergyDayRead(BaseModel):
+    ts: date
+    complete_hours: int
+    expected_hours: int
+    has_herd_estimate: bool
+
+
+class HerdEnergyReportRead(BaseModel):
+    points: list[HerdEnergyPairRead]
+    excluded_days: list[ExcludedHerdEnergyDayRead]
+    paired_days: int
+    expected_days: int
+    r: Optional[float] = Field(description="Pearson correlation across paired days with at least three pairs and variation in both series.")
+
+
 class EnergyDailyBase(BaseModel):
     """Base schema for daily energy data."""
     ts: date
@@ -215,6 +307,13 @@ class EnergyDailyAggregateRead(BaseModel):
     datasource_id: int
     ts: date
     energy_kwh: Optional[float]
+    observed_hours: int
+    expected_hours: int
+    peak_hourly_kwh: Optional[float]
+    first_peak_ts: Optional[datetime]
+    peak_hour_count: int
+    latest_hourly_kwh: Optional[float]
+    latest_hour_ts: Optional[datetime]
     quality: Literal["complete", "partial", "missing"]
     coverage_percent: float
 
@@ -289,6 +388,16 @@ class DairyProductionRead(DairyProductionBase):
     source_device_id: Optional[str] = None
     datasource_id: Optional[int] = None
     ingested_at: Optional[datetime] = None
+
+
+class DairyDailyRead(DairyProductionRead):
+    estimated_herd_kg: Optional[float] = Field(description="Estimated herd milk production in kg for this daily record.")
+
+    @field_validator("day_production_per_cow_kg")
+    @classmethod
+    def finite_yield(cls, value: Optional[float]) -> Optional[float]:
+        # PostgreSQL numeric accepts NaN, which cannot be represented in a JSON response.
+        return value if value is not None and isfinite(value) else None
 
 
 class DairyProductionMonthlySummary(BaseModel):
@@ -487,9 +596,21 @@ class PaginatedResponse(BaseModel):
     total_pages: int
 
 
+class PaginatedDairyDailyResponse(PaginatedResponse):
+    data: list[DairyDailyRead]
+
+
 class PaginatedEnergyDailyAggregateResponse(PaginatedResponse):
     """Paginated daily energy aggregates."""
     data: list[EnergyDailyAggregateRead]
+
+
+class PaginatedSiteEnergyHourlyResponse(PaginatedResponse):
+    data: list[SiteEnergyHourRead]
+
+
+class PaginatedSiteEnergyDailyResponse(PaginatedResponse):
+    data: list[SiteEnergyDayRead]
 
 
 class HealthResponse(BaseModel):

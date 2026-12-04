@@ -2,7 +2,7 @@
 
 from datetime import date
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from shared import DairyProduction
 
@@ -34,7 +34,8 @@ def get_production(
     
     total = query.count()
     
-    records = query.order_by(DairyProduction.production_date.desc()) \
+    records = query.options(undefer(DairyProduction.estimated_herd_kg)) \
+        .order_by(DairyProduction.production_date.desc()) \
         .offset((page - 1) * page_size) \
         .limit(page_size) \
         .all()

@@ -86,6 +86,12 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 | `GET /health` | Service health (public) |
 | `GET /ready` | Readiness probe (public) |
 | `GET /api/v1/energy/hourly` | Hourly energy consumption |
+| `GET /api/v1/energy/site-hourly` | Hourly consumption and meter coverage for one site |
+| `GET /api/v1/energy/site-daily` | Daily consumption and meter-hour coverage for one site |
+| `GET /api/v1/energy/meter-comparison` | Consumption by meter over shared hours in a site and date range |
+| `GET /api/v1/energy/peak-hours-by-weekday` | Most frequent daily peak hours by weekday across the selected meters |
+| `GET /api/v1/energy/consumption-trends` | Monthly or seasonal consumption totals and daily averages for complete site days |
+| `GET /api/v1/energy/herd-production` | Daily pairs of site energy consumption and estimated herd milk production |
 | `GET /api/v1/energy/daily` | Daily energy consumption aggregated from hourly readings for online datasources |
 | `GET /api/v1/energy/latest` | Latest energy reading |
 | `GET /api/v1/energy/stats` | Energy data statistics |
@@ -94,7 +100,7 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 | `GET /api/v1/environmental/stats` | Environmental statistics |
 | `GET /api/v1/forecast/latest` | Latest forecast run as hourly forecast slots |
 | `GET /api/v1/forecast/history` | Forecast records filtered by valid-time window |
-| `GET /api/v1/dairy/daily` | Daily dairy production records |
+| `GET /api/v1/dairy/daily` | Daily dairy production records with estimated herd output. `estimated_herd_kg` multiplies daily kg per cow by the animal count for that record. Missing or invalid inputs yield null. A valid zero yields 0. |
 | `GET /api/v1/dairy/latest` | Latest dairy production record |
 | `GET /api/v1/dairy/stats` | Dairy statistics |
 | `GET /api/v1/datasources` | List datasources (devices, files, APIs) |
@@ -104,10 +110,74 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 
 Interactive docs: **http://localhost:8000/docs** (Swagger UI)
 
+For site-hourly energy, supply `site_id`, `start_date` and `end_date` (inclusive
+Cyprus dates, up to 366 days). The response contains elapsed hour slots newest
+first, with offset-aware timestamps that distinguish the repeated autumn hour.
+All energy meters visible to the caller at this site count toward `expected_meters`,
+including offline meters. As in `energy/hourly`, readings are attributed through
+their ingest batch. Duplicate readings for one meter and hour count once, using
+the latest ingestion. Repeat the optional `datasource_id` parameter to narrow
+the selection, for example to the meters authorized for a dashboard user.
+`energy_kwh` sums the available on-the-hour readings, including measured zeroes.
+It is null when `observed_meters` is zero. Use hours with
+`observed_meters == expected_meters` for full-site comparisons and peak hourly consumption.
+A site with no accessible energy meters returns an empty page.
+
+For `energy/site-daily`, use the same site, date range and optional meter IDs.
+Each row represents one Cyprus calendar day. `energy_kwh` is the sum of recorded
+meter-hours, or null if none were recorded. `expected_meter_hours` is the number
+of accessible meters times the length of that day (23, 24 or 25 hours), including
+for the current day. For complete-day trends, include only rows where
+`observed_meter_hours == expected_meter_hours`. A fully measured zero counts.
+
+For `energy/meter-comparison`, use the same site, dates and optional meter IDs.
+An hour counts toward `shared_hours` only when every selected energy meter has
+a finite, non-negative reading for it. `expected_hours` counts all hours between
+the two Cyprus day boundaries. Each entry in `meters` gives its `datasource_id`
+and `energy_kwh` summed over the shared hours. If none are shared, the totals
+are null. A measured zero is retained. An empty meter selection returns an empty list.
+
+`energy/peak-hours-by-weekday` accepts the same site, dates and optional meter IDs.
+`daily` gives complete and expected hours for each Cyprus date. A complete hour
+requires a finite reading from every selected meter. Only complete days have a
+`peak_kwh`. Constant days retain their measured maximum and have no distinct
+`peak_hours`. Each tied local hour counts once per day, including the repeated
+autumn hour. `points` lists all most frequent hours per ISO weekday (Monday = 1),
+with their occurrence `count` and the number of non-constant complete `days`
+on that weekday. `complete_days` includes the days counted in `flat_days`.
+
+`energy/consumption-trends` accepts the same site, dates and optional meter IDs.
+Use `interval=monthly` (default) or `seasonal` (seasons start in March, June,
+September and December). Each bucket gives its calendar `bucket_start` and the
+first and last dates within the selection. `expected_days` counts all selected
+dates in the bucket. `complete_days` counts dates with finite consumption and
+full meter-hour coverage. `total_kwh` and `average_daily_kwh` cover only these
+complete days. Both are null when there are none. A fully measured zero counts
+towards the average. A site with no accessible energy meters returns no buckets.
+
+`energy/herd-production` accepts the same site, dates and optional meter IDs, plus
+`dairy_datasource_id` for one accessible dairy source at that site. Each point
+pairs a fully measured Cyprus energy day with its `estimated_herd_kg`, including
+measured zeroes. Excluded days report complete and expected hours and whether a
+herd estimate exists. `paired_days` counts points over the `expected_days` in the
+selected period. Pearson `r` is null for fewer than three pairs or a constant series.
+
 The daily energy endpoint returns datasource/day aggregates, including missing
 days, rather than stored daily records. It accepts inclusive date ranges of at
-most 366 days and an optional `datasource_id`. Coverage is based on 24 distinct
-stored clock-hour buckets, without timezone conversion or DST adjustment.
+most 366 days and an optional `datasource_id`. The reporting timezone defaults
+to `UTC`. Pass `timezone=Europe/Nicosia` for Cyprus calendar days.
+`observed_hours` counts distinct hours with readings and `expected_hours` is
+the length of the reporting day (23, 24 or 25 hours in Cyprus). These counts
+determine `quality` and `coverage_percent`.
+
+Each day also reports the highest hourly reading (`peak_hourly_kwh`), its
+first occurrence (`first_peak_ts`), and the number of hours tied at that value
+(`peak_hour_count`). The latest hourly reading is returned as `latest_hourly_kwh`
+and `latest_hour_ts`. These fields use readings on the hour up to the time of
+the request. Without a qualifying reading, values and timestamps are null and
+the tie count is zero. Daily totals and coverage include off-hour records by
+default. Pass `hourly_slots_only=true` to apply the same elapsed-hour rule to
+totals and coverage.
 
 ---
 
