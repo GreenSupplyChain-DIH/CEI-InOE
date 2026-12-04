@@ -1,0 +1,107 @@
+"""Integration tests for daily environmental reporting."""
+
+import os
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
+
+from app.auth import AuthenticatedPrincipal, verify_api_key
+from app.db.session import get_db
+from app.main import app
+
+
+PATH = "/api/v1/environmental/daily"
+PARAMS = {"datasource_id": 1, "start_date": "2025-10-25", "end_date": "2025-10-26"}
+
+
+@pytest.fixture
+def environmental_db():
+    url = os.environ.get("API_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("API_TEST_DATABASE_URL is required for PostgreSQL query tests")
+    engine = create_engine(url)
+    with engine.connect() as conn:
+        conn.execute(text("CREATE TEMP TABLE datasource (id integer, data_type text, status text)"))
+        conn.execute(text("""
+            CREATE TEMP TABLE environmental_metrics (
+                datasource_id integer, timestamp timestamptz, temperature numeric, humidity numeric
+            )
+        """))
+        conn.execute(text("INSERT INTO datasource VALUES (1, 'weather', 'offline'), (2, 'weather', 'online'), (3, 'energy', 'online')"))
+        conn.execute(text("""
+            INSERT INTO environmental_metrics VALUES
+                (1, '2025-10-25 21:00Z', 0, 0),
+                (1, '2025-10-26 00:15Z', 10, 20),
+                (1, '2025-10-26 01:15Z', 30, 80),
+                (1, '2025-10-26 01:50Z', 30, 80),
+                (1, '2025-10-26 01:45Z', NULL, 40),
+                (1, '2025-10-26 02:00Z', 5, NULL),
+                (1, '2025-10-26 03:00Z', 15, 101),
+                (1, '2025-10-26 22:00Z', 50, 100),
+                (2, '2025-10-26 03:00Z', 90, 90)
+        """))
+        with Session(bind=conn) as session:
+            yield session
+        conn.rollback()
+    engine.dispose()
+
+
+def test_daily_means_pair_by_reading_and_keep_missing_days(client, auth_headers, environmental_db):
+    app.dependency_overrides[get_db] = lambda: environmental_db
+    def page(number):
+        response = client.get(PATH, headers=auth_headers, params={**PARAMS, "page_size": 1, "page": number})
+        assert response.status_code == 200
+        return response.json()
+
+    first = page(1)
+    assert first["total"] == first["total_pages"] == 2
+    assert first["data"] == [{
+        "datasource_id": 1, "ts": "2025-10-26", "avg_temperature": 15,
+        "avg_humidity": 53.5, "avg_thi": pytest.approx((46.4 + 53.52 + 82.88 * 2) / 4),
+        "temperature_count": 6, "humidity_count": 6, "thi_count": 4, "thi_observed_hours": 3, "expected_hours": 25,
+    }]
+    assert page(2)["data"] == [{
+        "datasource_id": 1, "ts": "2025-10-25", "avg_temperature": None,
+        "avg_humidity": None, "avg_thi": None, "temperature_count": 0,
+        "humidity_count": 0, "thi_count": 0, "thi_observed_hours": 0, "expected_hours": 24,
+    }]
+    assert page(3)["data"] == []
+
+
+def test_spring_day_and_future_observations(client, auth_headers, environmental_db):
+    app.dependency_overrides[get_db] = lambda: environmental_db
+    environmental_db.execute(text("""
+        INSERT INTO environmental_metrics VALUES
+            (1, '2025-03-29 22:00Z', 0, NULL), (1, '2025-03-30 21:00Z', 90, 90),
+            (1, '2090-01-02 10:00Z', 90, 90)
+    """))
+    for day, expected, temperature in [("2025-03-30", 23, 0), ("2090-01-02", 24, None)]:
+        result = client.get(PATH, headers=auth_headers, params={
+            "datasource_id": 1, "start_date": day, "end_date": day,
+        }).json()["data"][0]
+        assert result["expected_hours"] == expected
+        assert result["avg_temperature"] == temperature
+        assert result["avg_humidity"] is None and result["avg_thi"] is None
+        assert result["thi_count"] == 0
+
+
+@pytest.mark.parametrize("source", [3, 999])
+def test_other_datasource_types_and_unknown_ids(client, auth_headers, environmental_db, source):
+    app.dependency_overrides[get_db] = lambda: environmental_db
+    result = client.get(PATH, headers=auth_headers, params={**PARAMS, "datasource_id": source}).json()
+    assert result["data"] == [] and result["total"] == 0
+
+
+def test_restricted_source_is_checked_before_query(client):
+    app.dependency_overrides[verify_api_key] = lambda: AuthenticatedPrincipal(
+        id=1, name="restricted", is_superuser=False, allowed_datasource_ids=frozenset({2})
+    )
+    assert client.get(PATH, params=PARAMS).status_code == 404
+
+
+@pytest.mark.parametrize("changes,status", [
+    ({"end_date": "2025-10-24"}, 400), ({"end_date": "2026-10-26"}, 400), ({"page": 0}, 422),
+])
+def test_invalid_daily_request(client, auth_headers, changes, status):
+    assert client.get(PATH, headers=auth_headers, params={**PARAMS, **changes}).status_code == status

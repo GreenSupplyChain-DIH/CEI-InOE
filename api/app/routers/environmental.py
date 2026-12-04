@@ -9,7 +9,7 @@ from app.db.queries import environmental as env_queries
 from app.config import settings
 from app.auth import AuthenticatedPrincipal, ensure_datasource_access, verify_api_key
 
-from shared import EnvironmentalMetricsRead, PaginatedResponse
+from shared import EnvironmentalMetricsRead, PaginatedEnvironmentalDailyResponse, PaginatedResponse
 
 router = APIRouter()
 
@@ -59,6 +59,33 @@ async def get_environmental_metrics(
         page=page,
         page_size=page_size,
         total_pages=(total + page_size - 1) // page_size
+    )
+
+
+@router.get("/daily", response_model=PaginatedEnvironmentalDailyResponse)
+async def get_daily_environmental(
+    start_date: date = Query(..., description="Start date (inclusive, Europe/Nicosia)"),
+    end_date: date = Query(..., description="End date (inclusive, Europe/Nicosia)"),
+    datasource_id: int = Query(..., description="Environmental datasource ID"),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(settings.default_page_size, ge=1, le=settings.max_page_size),
+    db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(verify_api_key),
+):
+    """Daily mean temperature, relative humidity and paired Pericoli THI for one sensor."""
+    ensure_datasource_access(principal, datasource_id)
+    if start_date > end_date:
+        raise HTTPException(status_code=400, detail="start_date must be before or equal to end_date")
+    if (end_date - start_date).days + 1 > 366:
+        raise HTTPException(status_code=400, detail="Date range cannot exceed 366 days")
+
+    records, total = env_queries.get_daily(db, start_date, end_date, datasource_id, page, page_size)
+    return PaginatedEnvironmentalDailyResponse(
+        data=records,
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=(total + page_size - 1) // page_size,
     )
 
 

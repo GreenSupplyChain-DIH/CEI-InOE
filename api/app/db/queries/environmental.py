@@ -1,10 +1,10 @@
 """Environmental metrics queries."""
 
-from datetime import date, datetime
-from sqlalchemy import func
+from datetime import date, datetime, timedelta
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
-from shared import EnvironmentalMetrics
+from shared import Datasource, EnvironmentalDailyAggregateRead, EnvironmentalMetrics
 
 
 def get_metrics(
@@ -45,6 +45,65 @@ def get_metrics(
         .all()
     
     return records, total
+
+
+def get_daily(
+    db: Session,
+    start_date: date,
+    end_date: date,
+    datasource_id: int,
+    page: int = 1,
+    page_size: int = 100,
+) -> tuple[list[EnvironmentalDailyAggregateRead], int]:
+    """Average readings from one sensor, including days with no readings."""
+    source = db.query(Datasource.id).filter(
+        Datasource.id == datasource_id,
+        Datasource.data_type.in_(("weather", "environmental")),
+    ).first()
+    if source is None:
+        return [], 0
+
+    total = (end_date - start_date).days + 1
+    offset = (page - 1) * page_size
+    if offset >= total:
+        return [], total
+
+    query = text("""
+        WITH days AS (
+            SELECT CAST(:last_day AS date) - n AS day
+            FROM generate_series(0, :page_days - 1) AS n
+        ), bounds AS (
+            SELECT day,
+                   day::timestamp AT TIME ZONE 'Europe/Nicosia' AS starts_at,
+                   (day + 1)::timestamp AT TIME ZONE 'Europe/Nicosia' AS ends_at
+            FROM days
+        )
+        SELECT :datasource_id AS datasource_id, b.day AS ts,
+               avg(e.temperature) AS avg_temperature,
+               avg(e.humidity) AS avg_humidity,
+               avg(0.8 * e.temperature + (e.humidity / 100.0)
+                   * (e.temperature - 14.4) + 46.4)
+                   FILTER (WHERE e.humidity BETWEEN 0 AND 100) AS avg_thi,
+               count(e.temperature) AS temperature_count,
+               count(e.humidity) AS humidity_count,
+               count(e.temperature) FILTER (WHERE e.humidity BETWEEN 0 AND 100) AS thi_count,
+               count(DISTINCT date_trunc('hour', e.timestamp AT TIME ZONE 'UTC'))
+                   FILTER (WHERE e.temperature IS NOT NULL AND e.humidity BETWEEN 0 AND 100) AS thi_observed_hours,
+               CAST(extract(epoch FROM b.ends_at - b.starts_at) / 3600 AS int) AS expected_hours
+        FROM bounds AS b
+        LEFT JOIN environmental_metrics AS e
+          ON e.datasource_id = :datasource_id
+         AND e.timestamp >= b.starts_at AND e.timestamp < b.ends_at
+         AND e.timestamp <= CURRENT_TIMESTAMP
+        GROUP BY b.day, b.starts_at, b.ends_at
+        ORDER BY b.day DESC
+    """)
+    rows = db.execute(query, {
+        "datasource_id": datasource_id,
+        "last_day": end_date - timedelta(days=offset),
+        "page_days": min(page_size, total - offset),
+    }).mappings()
+    return [EnvironmentalDailyAggregateRead.model_validate(row) for row in rows], total
 
 
 def get_latest(db: Session, datasource_id: int | None = None) -> EnvironmentalMetrics | None:
