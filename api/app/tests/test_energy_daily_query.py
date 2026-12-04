@@ -246,3 +246,20 @@ def test_future_hours_are_excluded_from_peak_and_latest(client, auth_headers, en
     assert response.status_code == 200
     row, = response.json()["data"]
     assert {key: row[key] for key in EMPTY_HOURLY_METRICS} == EMPTY_HOURLY_METRICS
+    response = client.get("/api/v1/energy/daily", headers=auth_headers, params={
+        "start_date": tomorrow, "end_date": tomorrow, "datasource_id": 1, "hourly_slots_only": True,
+    })
+    row, = response.json()["data"]
+    assert row["energy_kwh"] is None and row["observed_hours"] == 0 and row["quality"] == "missing"
+
+
+def test_hourly_slots_summary_excludes_off_hour_readings(client, auth_headers, energy_db):
+    app.dependency_overrides[get_db] = lambda: energy_db
+    energy_db.execute(text("INSERT INTO fact_energy_hourly VALUES (2, '2026-01-02 01:30', 5)"))
+    response = client.get("/api/v1/energy/daily", headers=auth_headers, params={
+        "start_date": "2026-01-02", "end_date": "2026-01-02", "hourly_slots_only": True,
+    })
+    assert response.status_code == 200
+    first, second = response.json()["data"]
+    assert (first["energy_kwh"], first["observed_hours"]) == (3, 1)
+    assert (second["energy_kwh"], second["observed_hours"]) == (None, 0)

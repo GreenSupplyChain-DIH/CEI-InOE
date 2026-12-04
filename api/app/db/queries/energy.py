@@ -69,6 +69,7 @@ def get_daily(
     page: int = 1,
     page_size: int = 100,
     timezone: str = "UTC",
+    hourly_slots_only: bool = False,
 ) -> tuple[list[DailyEnergyAggregate], int]:
     """Aggregate hourly facts for each eligible datasource and requested day."""
     conditions = ["data_type = 'energy'", "status = 'online'"]
@@ -76,6 +77,7 @@ def get_daily(
     params: dict[str, date | int | str | list[int]] = {
         "start_date": start_date,
         "timezone": timezone,
+        "hourly_slots_only": hourly_slots_only,
         "days": days,
         "offset": (page - 1) * page_size,
         "page_size": page_size,
@@ -119,8 +121,9 @@ def get_daily(
             WINDOW meter_day AS (PARTITION BY datasource_id, day)
         )
         SELECT datasource_id, day AS ts,
-               sum(energy_kwh) AS energy_kwh,
-               count(DISTINCT date_trunc('hour', r.ts)) AS observed_hours,
+               sum(CASE WHEN :hourly_slots_only THEN hourly_kwh ELSE energy_kwh END) AS energy_kwh,
+               CASE WHEN :hourly_slots_only THEN count(hourly_kwh)
+                    ELSE count(DISTINCT date_trunc('hour', r.ts)) END AS observed_hours,
                CAST(extract(epoch FROM utc_end - utc_start) / 3600 AS integer) AS expected_hours,
                peak_kwh AS peak_hourly_kwh,
                (min(r.ts) FILTER (WHERE hourly_kwh = peak_kwh)) AT TIME ZONE 'UTC' AS first_peak_ts,

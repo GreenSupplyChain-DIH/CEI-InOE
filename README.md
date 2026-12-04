@@ -118,7 +118,8 @@ first occurrence (`first_peak_ts`), and the number of hours tied at that value
 and `latest_hour_ts`. These fields use readings on the hour up to the time of
 the request. Without a qualifying reading, values and timestamps are null and
 the tie count is zero. Daily totals and coverage include off-hour records by
-default.
+default. Pass `hourly_slots_only=true` to apply the same elapsed-hour rule to
+totals and coverage.
 
 ---
 

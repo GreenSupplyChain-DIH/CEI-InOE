@@ -70,6 +70,7 @@ async def get_daily_energy(
     end_date: date = Query(..., description="End date (inclusive)"),
     datasource_id: int | None = Query(None, description="Filter by datasource ID"),
     timezone: Literal["UTC", "Europe/Nicosia"] = Query("UTC", description="Timezone of the reporting day"),
+    hourly_slots_only: bool = Query(False, description="Use only elapsed, on-the-hour readings for totals and coverage"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(
         settings.default_page_size, 
@@ -105,6 +106,7 @@ async def get_daily_energy(
         datasource_id=datasource_id,
         datasource_ids=None if principal.is_superuser else list(principal.allowed_datasource_ids),
         timezone=timezone,
+        hourly_slots_only=hourly_slots_only,
         page=page,
         page_size=page_size
     )
