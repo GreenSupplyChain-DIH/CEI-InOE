@@ -482,7 +482,7 @@ def test_dairy_error_paths(client, auth_headers, monkeypatch):
 
 def test_solar_routes(client, auth_headers, monkeypatch):
     monkeypatch.setattr(solar.solar_queries, "get_hourly", lambda **kwargs: ([solar_record()], 1))
-    monkeypatch.setattr(solar.solar_queries, "get_daily", lambda **kwargs: ([solar_record(ts=date(2026, 1, 1))], 1))
+    monkeypatch.setattr(solar.solar_queries, "get_daily", lambda **kwargs: ([solar_record(ts=date(2026, 1, 1), net_grid_exchange_kwh=-10.1)], 1))
     monkeypatch.setattr(solar.solar_queries, "get_monthly", lambda **kwargs: ([solar_record(ts=date(2026, 1, 1))], 1))
     monkeypatch.setattr(solar.solar_queries, "get_latest_hourly", lambda session, datasource_id: solar_record())
     monkeypatch.setattr(solar.solar_queries, "get_stats", lambda session: {"pv_yield_kwh": 45.5})
@@ -494,6 +494,8 @@ def test_solar_routes(client, auth_headers, monkeypatch):
             params={"start_date": "2026-01-01", "end_date": "2026-01-02", "datasource_id": 13, "page_size": 2},
         )
         assert response.status_code == 200
+        if path.endswith("/daily"):
+            assert response.json()["data"][0]["net_grid_exchange_kwh"] == -10.1
         assert response.json()["data"][0]["pv_yield_kwh"] == 45.5
 
     latest = client.get("/api/v1/solar/latest", headers=auth_headers, params={"datasource_id": 13})

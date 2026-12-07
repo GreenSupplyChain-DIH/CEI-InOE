@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from shared import FactSolarHourly, FactSolarDaily, FactSolarMonthly
 
@@ -67,7 +67,7 @@ def get_daily(
     
     total = query.count()
     
-    records = query.order_by(FactSolarDaily.ts.desc()) \
+    records = query.options(undefer(FactSolarDaily.net_grid_exchange_kwh)).order_by(FactSolarDaily.ts.desc()) \
         .offset((page - 1) * page_size) \
         .limit(page_size) \
         .all()

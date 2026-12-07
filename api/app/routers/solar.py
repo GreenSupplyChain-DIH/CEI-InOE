@@ -9,7 +9,7 @@ from app.db.queries import solar as solar_queries
 from app.config import settings
 from app.auth import AuthenticatedPrincipal, ensure_datasource_access, verify_api_key
 
-from shared import SolarHourlyRead, SolarDailyRead, SolarMonthlyRead, PaginatedResponse
+from shared import SolarHourlyRead, SolarDailyRead, SolarMonthlyRead, PaginatedResponse, PaginatedSolarDailyResponse
 
 router = APIRouter()
 
@@ -60,7 +60,7 @@ async def get_hourly_solar(
     )
 
 
-@router.get("/daily", response_model=PaginatedResponse)
+@router.get("/daily", response_model=PaginatedSolarDailyResponse)
 async def get_daily_solar(
     start_date: date = Query(..., description="Start date (inclusive)"),
     end_date: date = Query(..., description="End date (inclusive)"),
@@ -97,7 +97,7 @@ async def get_daily_solar(
         page_size=page_size
     )
     
-    return PaginatedResponse(
+    return PaginatedSolarDailyResponse(
         data=[SolarDailyRead.model_validate(r) for r in records],
         total=total,
         page=page,

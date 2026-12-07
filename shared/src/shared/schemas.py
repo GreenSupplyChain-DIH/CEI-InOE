@@ -568,11 +568,18 @@ class SolarDailyRead(SolarDailyBase):
     model_config = ConfigDict(from_attributes=True)
     
     id: int
+    net_grid_exchange_kwh: Optional[float] = Field(description="Grid import minus export in kWh. Positive means net import.")
     source_type: str
     source_batch_id: Optional[UUID] = None
     source_device_id: Optional[str] = None
     datasource_id: Optional[int] = None
     ingested_at: Optional[datetime] = None
+
+    @field_validator("pv_yield_kwh", "self_use_power_kwh", "use_power_kwh",
+                     "buy_power_kwh", "ongrid_power_kwh", "net_grid_exchange_kwh")
+    @classmethod
+    def finite_kwh(cls, value: Optional[float]) -> Optional[float]:
+        return value if value is not None and isfinite(value) else None
 
 
 class SolarMonthlyBase(BaseModel):
@@ -656,6 +663,10 @@ class PaginatedResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
+
+
+class PaginatedSolarDailyResponse(PaginatedResponse):
+    data: list[SolarDailyRead]
 
 
 class PaginatedDairyDailyResponse(PaginatedResponse):

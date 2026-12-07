@@ -647,6 +647,10 @@ class FactSolarDaily(Base):
     ongrid_power_kwh: Mapped[Optional[float]] = mapped_column(Float, comment="Exported to grid (kWh)")
     buy_power_kwh: Mapped[Optional[float]] = mapped_column(Float, comment="Imported from grid (kWh)")
 
+    net_grid_exchange_kwh: Mapped[Optional[float]] = column_property(
+        buy_power_kwh - ongrid_power_kwh, deferred=True,
+    )
+
     # Consumption
     use_power_kwh: Mapped[Optional[float]] = mapped_column(Float, comment="Site consumption (kWh)")
     self_use_power_kwh: Mapped[Optional[float]] = mapped_column(Float, comment="PV self-consumed (kWh)")
