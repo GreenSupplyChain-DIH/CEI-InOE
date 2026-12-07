@@ -57,7 +57,9 @@ def get_hourly(
 # Site energy reports use the same elapsed hour slots and the same winning meter reading.
 _SITE_READINGS_SQL = """
     readings AS (
-        SELECT DISTINCT ON (p.ts, m.id) p.ts, m.id, h.energy_kwh
+        SELECT DISTINCT ON (p.ts, m.id) p.ts, m.id,
+               CASE WHEN h.energy_kwh > '-Infinity'::double precision AND h.energy_kwh < 'Infinity'::double precision
+                    THEN h.energy_kwh END AS energy_kwh
         FROM slots AS p CROSS JOIN meters AS m
         JOIN fact_energy_hourly AS h ON h.ts = (p.ts AT TIME ZONE m.zone)
             AND (h.ts AT TIME ZONE m.zone) = p.ts
@@ -91,8 +93,7 @@ _COMPLETE_SITE_HOURS_SQL = f"""
     ), {_SITE_READINGS_SQL}, hourly AS (
         SELECT ts AT TIME ZONE 'Europe/Nicosia' AS local_ts, sum(energy_kwh) AS kwh
         FROM readings GROUP BY ts
-        HAVING count(*) FILTER (WHERE energy_kwh > '-Infinity'::double precision
-                                  AND energy_kwh < 'Infinity'::double precision) = (SELECT count(*) FROM meters)
+        HAVING count(energy_kwh) = (SELECT count(*) FROM meters)
     )
 """
 
@@ -265,7 +266,7 @@ def get_meter_comparison(
             ) AS hours(ts)
         ), {_SITE_READINGS_SQL}, shared_hours AS (
             SELECT ts FROM readings
-            WHERE energy_kwh >= 0 AND energy_kwh < 'Infinity'::double precision
+            WHERE energy_kwh >= 0
             GROUP BY ts HAVING count(*) = (SELECT count(*) FROM meters)
         ), meter_totals AS (
             SELECT id, sum(energy_kwh) AS energy_kwh

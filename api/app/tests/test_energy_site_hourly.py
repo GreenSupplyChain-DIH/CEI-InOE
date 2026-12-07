@@ -79,6 +79,30 @@ def test_site_hourly_sums_elapsed_slots_and_keeps_both_autumn_hours(client, auth
         assert (row["energy_kwh"], row["observed_meters"], row["expected_meters"]) == (kwh, meters, 2)
 
 
+def test_site_totals_count_only_finite_winning_readings(client, auth_headers, site_db):
+    site_db.execute(text("""
+        INSERT INTO fact_energy_hourly (source_batch_id, datasource_id, ts, energy_kwh) VALUES
+            (10, 1, '2025-02-01 09:00', 3), (20, 2, '2025-02-01 09:00', 99),
+            (20, 2, '2025-02-01 09:00', 'NaN'), (10, 1, '2025-02-01 10:00', 0),
+            (10, 1, '2025-02-02 09:00', 'Infinity'), (20, 2, '2025-02-02 09:00', '-Infinity')
+    """))
+    params = {**PARAMS, "start_date": "2025-02-01", "end_date": "2025-02-02"}
+    hourly = client.get(PATH, params=params, headers=auth_headers)
+    assert hourly.status_code == 200
+    hours = {datetime.fromisoformat(r["ts"]): (r["energy_kwh"], r["observed_meters"], r["expected_meters"])
+             for r in hourly.json()["data"]}
+    assert hours[datetime(2025, 2, 1, 9, tzinfo=timezone.utc)] == (3, 1, 2)
+    assert hours[datetime(2025, 2, 1, 10, tzinfo=timezone.utc)] == (0, 1, 2)
+    assert hours[datetime(2025, 2, 2, 9, tzinfo=timezone.utc)] == (None, 0, 2)
+
+    daily = client.get(DAILY_PATH, params=params, headers=auth_headers)
+    assert daily.status_code == 200
+    assert daily.json()["data"] == [
+        {"ts": "2025-02-02", "energy_kwh": None, "observed_meter_hours": 0, "expected_meter_hours": 48},
+        {"ts": "2025-02-01", "energy_kwh": 3, "observed_meter_hours": 2, "expected_meter_hours": 48},
+    ]
+
+
 def test_allowed_and_requested_meters_bound_both_total_and_coverage(client, site_db):
     app.dependency_overrides[verify_api_key] = lambda: AuthenticatedPrincipal(
         id=1, name="limited", is_superuser=False, allowed_datasource_ids=frozenset({1, 3, 4})
