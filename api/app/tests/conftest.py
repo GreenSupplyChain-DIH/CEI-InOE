@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Iterator
 
 import pytest
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
@@ -52,6 +53,33 @@ def client(monkeypatch: pytest.MonkeyPatch, db: DummyDB) -> Iterator[TestClient]
 @pytest.fixture
 def auth_headers() -> dict[str, str]:
     return {"X-API-Key": "test-api-key"}
+
+
+@pytest.fixture
+def environmental_reporting_db():
+    url = os.environ.get("API_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("API_TEST_DATABASE_URL is required for PostgreSQL query tests")
+    migrations_root = next(p / "alembic" for p in Path(__file__).resolve().parents if (p / "alembic.ini").is_file())
+    scripts = ScriptDirectory(str(migrations_root))
+    engine = create_engine(url)
+    with engine.connect() as conn:
+        # Schema-qualified views need regular source tables. Roll all fixture DDL back together.
+        conn.execute(text("CREATE SCHEMA env_daily_test"))
+        conn.execute(text("SET LOCAL search_path TO env_daily_test, public"))
+        conn.execute(text("CREATE TABLE datasource (id integer PRIMARY KEY, site_id integer, data_type text, status text)"))
+        conn.execute(text("""CREATE TABLE environmental_metrics (
+            datasource_id integer, timestamp timestamptz, temperature numeric(6,2), humidity numeric(6,2)
+        )"""))
+        conn.execute(text("CREATE SCHEMA IF NOT EXISTS reporting"))
+        hourly = scripts.get_revision("4d9f6a83c712").module.ENV_THI_HOURLY_QUERY
+        daily = scripts.get_revision("5e49a21bd063").module.ENV_DAILY_QUERY
+        conn.execute(text(f"CREATE OR REPLACE VIEW reporting.v_env_thi_hourly AS {hourly}"))
+        conn.execute(text(f"CREATE OR REPLACE VIEW reporting.v_env_daily AS {daily}"))
+        with Session(bind=conn) as session:
+            yield session
+        conn.rollback()
+    engine.dispose()
 
 
 @pytest.fixture

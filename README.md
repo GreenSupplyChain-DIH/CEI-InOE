@@ -237,6 +237,14 @@ temperature is missing or non-finite, or humidity is missing or outside
 absolute start of the UTC hour. Use `avg(thi)` across readings for the daily
 mean and count distinct `hour_start` values with a THI for hourly coverage.
 
+`environmental/daily` reads `reporting.v_env_daily`, grouped by site, sensor
+and Cyprus date. Use `SUM(temperature_sum) / NULLIF(SUM(temperature_count), 0)`
+for a period mean and the corresponding fields for humidity or THI.
+Each metric has its own sample count and observed hours. Multiple humidity
+readings in one elapsed hour all contribute to the mean, while
+`humidity_observed_hours` counts that hour once. The API fills missing calendar dates with null
+sums and means, zero counts and the expected length of that Cyprus day.
+
 ---
 
 ## Configuration

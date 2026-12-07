@@ -1,10 +1,7 @@
 """Integration tests for same-day milk yield and THI pairs."""
 
-import os
-
 import pytest
-from sqlalchemy import create_engine, text
-from sqlalchemy.orm import Session
+from sqlalchemy import text
 
 from app.auth import AuthenticatedPrincipal, verify_api_key
 from app.db.session import get_db
@@ -19,46 +16,33 @@ PARAMS = {
 
 
 @pytest.fixture
-def report_db():
-    url = os.environ.get("API_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("API_TEST_DATABASE_URL is required for PostgreSQL query tests")
-    engine = create_engine(url)
-    with engine.connect() as conn:
-        conn.execute(text("CREATE TEMP TABLE datasource (id integer, site_id integer, data_type text)"))
-        conn.execute(text("""
-            CREATE TEMP TABLE dairy_production (
-                datasource_id integer, production_date date, day_production_per_cow_kg numeric
-            )
-        """))
-        conn.execute(text("""
-            CREATE TEMP TABLE environmental_metrics (
-                datasource_id integer, timestamp timestamptz, temperature numeric, humidity numeric
-            )
-        """))
-        conn.execute(text("""
-            INSERT INTO datasource VALUES
-                (73, 1, 'milk'), (116, 1, 'environmental'), (74, 2, 'dairy'), (117, 2, 'weather')
-        """))
-        conn.execute(text("""
-            INSERT INTO dairy_production VALUES
-                (73, '2025-10-25', 20), (73, '2025-10-26', 10), (73, '2025-10-27', 0),
-                (73, '2025-10-28', NULL), (73, '2025-10-29', 5), (73, '2025-10-30', 'NaN'),
-                (74, '2025-10-31', 99)
-        """))
-        conn.execute(text("""
-            INSERT INTO environmental_metrics VALUES
-                (116, '2025-10-24 21:00Z', 0, 0), (116, '2025-10-26 00:00Z', 10, 0),
-                (116, '2025-10-26 01:00Z', 30, 0), (116, '2025-10-26 22:00Z', 40, 0),
-                (116, '2025-10-28 07:00Z', 10, 50), (116, '2025-10-29 07:00Z', 15, NULL),
-                (116, '2025-10-30 07:00Z', 16, 50), (116, '2025-10-31 07:00Z', 17, 50),
-                (117, '2025-10-29 07:00Z', 90, 90)
-        """))
-        with Session(bind=conn) as session:
-            app.dependency_overrides[get_db] = lambda: session
-            yield session
-        conn.rollback()
-    engine.dispose()
+def report_db(environmental_reporting_db):
+    db = environmental_reporting_db
+    db.execute(text("""
+        CREATE TEMP TABLE dairy_production (
+            datasource_id integer, production_date date, day_production_per_cow_kg numeric
+        )
+    """))
+    db.execute(text("""
+        INSERT INTO datasource (id, site_id, data_type) VALUES
+            (73, 1, 'milk'), (116, 1, 'environmental'), (74, 2, 'dairy'), (117, 2, 'weather')
+    """))
+    db.execute(text("""
+        INSERT INTO dairy_production VALUES
+            (73, '2025-10-25', 20), (73, '2025-10-26', 10), (73, '2025-10-27', 0),
+            (73, '2025-10-28', NULL), (73, '2025-10-29', 5), (73, '2025-10-30', 'NaN'),
+            (74, '2025-10-31', 99)
+    """))
+    db.execute(text("""
+        INSERT INTO environmental_metrics VALUES
+            (116, '2025-10-24 21:00Z', 0, 0), (116, '2025-10-26 00:00Z', 10, 0),
+            (116, '2025-10-26 01:00Z', 30, 0), (116, '2025-10-26 22:00Z', 40, 0),
+            (116, '2025-10-28 07:00Z', 10, 50), (116, '2025-10-29 07:00Z', 15, NULL),
+            (116, '2025-10-30 07:00Z', 16, 50), (116, '2025-10-31 07:00Z', 17, 50),
+            (117, '2025-10-29 07:00Z', 90, 90)
+    """))
+    app.dependency_overrides[get_db] = lambda: db
+    return db
 
 
 def test_pairs_use_the_same_cyprus_day_and_keep_zero(client, auth_headers, report_db):

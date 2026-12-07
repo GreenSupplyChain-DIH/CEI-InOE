@@ -58,13 +58,14 @@ def get_daily(
     site_id: int | None = None,
 ) -> tuple[list[EnvironmentalDailyAggregateRead], int]:
     """Summarize readings from one sensor, including days with no readings."""
-    source = db.query(Datasource.id).filter(
+    source = db.query(Datasource.site_id).filter(
         Datasource.id == datasource_id,
         Datasource.data_type.in_(("weather", "environmental")),
     )
     if site_id is not None:
         source = source.filter(Datasource.site_id == site_id)
-    if source.first() is None:
+    sensor = source.first()
+    if sensor is None:
         return [], 0
 
     total = (end_date - start_date).days + 1
@@ -72,50 +73,41 @@ def get_daily(
     if offset >= total:
         return [], total
 
+    last_day = end_date - timedelta(days=offset)
+    page_days = min(page_size, total - offset)
     query = text("""
         WITH days AS (
             SELECT CAST(:last_day AS date) - n AS day
             FROM generate_series(0, :page_days - 1) AS n
-        ), bounds AS (
-            SELECT day,
-                   day::timestamp AT TIME ZONE 'Europe/Nicosia' AS starts_at,
-                   (day + 1)::timestamp AT TIME ZONE 'Europe/Nicosia' AS ends_at
-            FROM days
+        ), report AS (
+            SELECT * FROM reporting.v_env_daily
+            WHERE datasource_id = :datasource_id AND site_id IS NOT DISTINCT FROM :sensor_site
+              AND local_date BETWEEN :first_day AND :last_day
         )
-        SELECT :datasource_id AS datasource_id, b.day AS ts,
-               avg(e.temperature) AS avg_temperature,
-               min(e.temperature) AS min_temperature, max(e.temperature) AS max_temperature,
-               (array_agg(e.temperature ORDER BY e.timestamp DESC)
-                   FILTER (WHERE e.temperature IS NOT NULL))[1] AS latest_temperature,
-               max(e.timestamp) FILTER (WHERE e.temperature IS NOT NULL) AS latest_temperature_ts,
-               avg(e.humidity) AS avg_humidity,
-               min(e.humidity) AS min_humidity, max(e.humidity) AS max_humidity,
-               (array_agg(e.humidity ORDER BY e.timestamp DESC)
-                   FILTER (WHERE e.humidity IS NOT NULL))[1] AS latest_humidity,
-               max(e.timestamp) FILTER (WHERE e.humidity IS NOT NULL) AS latest_humidity_ts,
-               avg(0.8 * e.temperature + (e.humidity / 100.0)
-                   * (e.temperature - 14.4) + 46.4)
-                   FILTER (WHERE e.humidity BETWEEN 0 AND 100) AS avg_thi,
-               count(e.temperature) AS temperature_count,
-               count(DISTINCT date_trunc('hour', e.timestamp AT TIME ZONE 'UTC'))
-                   FILTER (WHERE e.temperature IS NOT NULL) AS temperature_observed_hours,
-               count(e.humidity) AS humidity_count,
-               count(e.temperature) FILTER (WHERE e.humidity BETWEEN 0 AND 100) AS thi_count,
-               count(DISTINCT date_trunc('hour', e.timestamp AT TIME ZONE 'UTC'))
-                   FILTER (WHERE e.temperature IS NOT NULL AND e.humidity BETWEEN 0 AND 100) AS thi_observed_hours,
-               CAST(extract(epoch FROM b.ends_at - b.starts_at) / 3600 AS int) AS expected_hours
-        FROM bounds AS b
-        LEFT JOIN environmental_metrics AS e
-          ON e.datasource_id = :datasource_id
-         AND e.timestamp >= b.starts_at AND e.timestamp < b.ends_at
-         AND e.timestamp <= CURRENT_TIMESTAMP
-        GROUP BY b.day, b.starts_at, b.ends_at
-        ORDER BY b.day DESC
+        SELECT :datasource_id AS datasource_id, d.day AS ts,
+               r.temperature_sum, r.avg_temperature, r.min_temperature, r.max_temperature,
+               r.latest_temperature, r.latest_temperature_ts,
+               coalesce(r.temperature_count, 0) AS temperature_count,
+               coalesce(r.temperature_observed_hours, 0) AS temperature_observed_hours,
+               r.humidity_sum, r.avg_humidity, r.min_humidity, r.max_humidity,
+               r.latest_humidity, r.latest_humidity_ts,
+               coalesce(r.humidity_count, 0) AS humidity_count,
+               coalesce(r.humidity_observed_hours, 0) AS humidity_observed_hours,
+               r.thi_sum, r.avg_thi, coalesce(r.thi_count, 0) AS thi_count,
+               coalesce(r.thi_observed_hours, 0) AS thi_observed_hours,
+               coalesce(r.expected_hours, (extract(epoch FROM (
+                   ((d.day + 1)::timestamp AT TIME ZONE 'Europe/Nicosia') -
+                   (d.day::timestamp AT TIME ZONE 'Europe/Nicosia')
+               )) / 3600)::integer) AS expected_hours
+        FROM days AS d LEFT JOIN report AS r ON r.local_date = d.day
+        ORDER BY d.day DESC
     """)
     rows = db.execute(query, {
         "datasource_id": datasource_id,
-        "last_day": end_date - timedelta(days=offset),
-        "page_days": min(page_size, total - offset),
+        "sensor_site": sensor.site_id,
+        "first_day": last_day - timedelta(days=page_days - 1),
+        "last_day": last_day,
+        "page_days": page_days,
     }).mappings()
     return [EnvironmentalDailyAggregateRead.model_validate(row) for row in rows], total
 

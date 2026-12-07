@@ -363,9 +363,13 @@ class EnvironmentalDailyAggregateRead(BaseModel):
     latest_humidity: Optional[float]
     latest_humidity_ts: Optional[datetime]
     avg_thi: Optional[float]
+    temperature_sum: Optional[float]
+    humidity_sum: Optional[float]
+    thi_sum: Optional[float]
     temperature_count: int
     temperature_observed_hours: int
     humidity_count: int
+    humidity_observed_hours: int
     thi_count: int
     thi_observed_hours: int
     expected_hours: int
