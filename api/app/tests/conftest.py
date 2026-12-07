@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from typing import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -49,3 +52,33 @@ def client(monkeypatch: pytest.MonkeyPatch, db: DummyDB) -> Iterator[TestClient]
 @pytest.fixture
 def auth_headers() -> dict[str, str]:
     return {"X-API-Key": "test-api-key"}
+
+
+@pytest.fixture
+def milk_yield_db():
+    url = os.environ.get("API_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("API_TEST_DATABASE_URL is required for PostgreSQL query tests")
+    engine = create_engine(url)
+    with engine.connect() as conn:
+        conn.execute(text("CREATE TEMP TABLE datasource (id integer PRIMARY KEY, site_id integer, data_type text)"))
+        conn.execute(text("""
+            CREATE TEMP TABLE dairy_production (
+                datasource_id integer, production_date date, day_production_per_cow_kg numeric(10,2),
+                number_of_animals integer, UNIQUE (datasource_id, production_date)
+            )
+        """))
+        conn.execute(text("INSERT INTO datasource VALUES (73, 1, 'milk'), (74, 1, 'dairy'), (75, 2, 'milk'), (116, 1, 'weather')"))
+        conn.execute(text("""
+            INSERT INTO dairy_production VALUES
+                (73, '2023-03-31', 99, 500), (73, '2023-04-01', 0.1, 3),
+                (73, '2024-01-01', 15, NULL), (73, '2024-01-02', 'NaN', 100),
+                (73, '2024-02-01', 0, 100), (73, '2024-02-02', NULL, 200),
+                (73, '2024-02-03', 20, NULL), (73, '2024-02-04', 5, 10), (73, '2024-02-29', 40, 100),
+                (73, '2024-03-15', 0, 400), (73, '2024-03-16', 99, 500), (75, '2024-03-15', 99, 500)
+        """))
+        with Session(bind=conn) as session:
+            app.dependency_overrides[get_db] = lambda: session
+            yield session
+        conn.rollback()
+    engine.dispose()

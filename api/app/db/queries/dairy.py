@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, undefer
 
 from app.db.queries import environmental
 from app.db.queries.correlations import pearson_r
-from shared import DairyProduction, Datasource, MilkYieldThiPairRead, MilkYieldThiReportRead, MonthlyMilkYieldRead
+from shared import DairyPeriodSummaryRead, DairyProduction, Datasource, MilkYieldThiPairRead, MilkYieldThiReportRead, MonthlyMilkYieldRead
 
 
 def get_production(
@@ -47,6 +47,41 @@ def get_production(
     return records, total
 
 
+def _milk_yield_query(db: Session, site_id: int, datasource_id: int, start_date: date, end_date: date):
+    milk = DairyProduction.day_production_per_cow_kg
+    finite_milk = case(((milk > cast("-Infinity", Numeric)) & (milk < cast("Infinity", Numeric)), milk))
+    herd = DairyProduction.estimated_herd_kg
+    return (
+        db.query(
+            func.avg(finite_milk).label("average_kg_per_cow"),
+            func.count(finite_milk).label("observed_days"),
+            func.sum(herd).label("estimated_herd_kg"),
+            func.count(herd).label("herd_days"),
+        )
+        .select_from(Datasource)
+        .outerjoin(DairyProduction, (DairyProduction.datasource_id == Datasource.id)
+                   & DairyProduction.production_date.between(start_date, end_date))
+        .filter(Datasource.site_id == site_id, Datasource.id == datasource_id,
+                Datasource.data_type.in_(("milk", "dairy")))
+        .group_by(Datasource.id)
+    )
+
+
+def get_period_summary(
+    db: Session, site_id: int, datasource_id: int, start_date: date, end_date: date,
+) -> DairyPeriodSummaryRead | None:
+    """Return one summary even when the selected dairy source has no readings in the period."""
+    row = _milk_yield_query(db, site_id, datasource_id, start_date, end_date).one_or_none()
+    if row is None:
+        return None
+    return DairyPeriodSummaryRead(
+        site_id=site_id, datasource_id=datasource_id, start_date=start_date, end_date=end_date,
+        expected_days=(end_date - start_date).days + 1,
+        average_kg_per_cow=row.average_kg_per_cow, observed_days=row.observed_days,
+        estimated_herd_kg=row.estimated_herd_kg, herd_days=row.herd_days,
+    )
+
+
 def get_monthly_yield(
     db: Session, site_id: int, datasource_id: int, end_date: date,
 ) -> list[MonthlyMilkYieldRead] | None:
@@ -57,25 +92,8 @@ def get_monthly_yield(
     months.reverse()
 
     month = func.date_trunc("month", DairyProduction.production_date).cast(Date)
-    milk = DairyProduction.day_production_per_cow_kg
-    finite_milk = case(((milk > cast("-Infinity", Numeric)) & (milk < cast("Infinity", Numeric)), milk))
-    herd = DairyProduction.estimated_herd_kg
-    rows = (
-        db.query(
-            month.label("month"),
-            func.avg(finite_milk).label("average_kg_per_cow"),
-            func.count(finite_milk).label("observed_days"),
-            func.sum(herd).label("estimated_herd_kg"),
-            func.count(herd).label("herd_days"),
-        )
-        .select_from(Datasource)
-        .outerjoin(DairyProduction, (DairyProduction.datasource_id == Datasource.id)
-                   & DairyProduction.production_date.between(months[0], end_date))
-        .filter(Datasource.site_id == site_id, Datasource.id == datasource_id,
-                Datasource.data_type.in_(("milk", "dairy")))
-        .group_by(month)
-        .all()
-    )
+    query = _milk_yield_query(db, site_id, datasource_id, months[0], end_date)
+    rows = query.add_columns(month.label("month")).group_by(month).all()
     if not rows:
         return None
 

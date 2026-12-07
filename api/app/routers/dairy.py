@@ -10,7 +10,7 @@ from app.db.queries import dairy as dairy_queries
 from app.config import settings
 from app.auth import AuthenticatedPrincipal, ensure_datasource_access, verify_api_key
 
-from shared import DairyProductionRead, MilkYieldThiReportRead, MonthlyMilkYieldRead, PaginatedDairyDailyResponse
+from shared import DairyPeriodSummaryRead, DairyProductionRead, MilkYieldThiReportRead, MonthlyMilkYieldRead, PaginatedDairyDailyResponse
 
 router = APIRouter()
 
@@ -59,6 +59,25 @@ async def get_dairy_production(
         page_size=page_size,
         total_pages=(total + page_size - 1) // page_size
     )
+
+
+@router.get("/period-summary", response_model=DairyPeriodSummaryRead)
+async def get_dairy_period_summary(
+    site_id: int = Query(..., ge=1),
+    datasource_id: int = Query(..., ge=1, description="Dairy source at the selected site"),
+    start_date: date = Query(..., description="First Cyprus calendar day (inclusive)"),
+    end_date: date = Query(..., description="Last Cyprus calendar day (inclusive)"),
+    db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(verify_api_key),
+):
+    """Return mean daily yield per cow, estimated herd total and coverage for each measure."""
+    ensure_datasource_access(principal, datasource_id)
+    if start_date > end_date or (end_date - start_date).days >= 366:
+        raise HTTPException(status_code=400, detail="Select a date range of 1 to 366 days")
+    report = dairy_queries.get_period_summary(db, site_id, datasource_id, start_date, end_date)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Datasource not found")
+    return report
 
 
 @router.get("/monthly-yield", response_model=list[MonthlyMilkYieldRead])

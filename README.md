@@ -105,6 +105,7 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 | `GET /api/v1/dairy/latest` | Latest dairy production record |
 | `GET /api/v1/dairy/yield-vs-thi` | Milk yield per cow paired with daily mean THI, including THI coverage and Pearson r |
 | `GET /api/v1/dairy/monthly-yield` | Twelve monthly averages per cow, estimated herd totals and day counts for one dairy source |
+| `GET /api/v1/dairy/period-summary` | Mean daily yield per cow, estimated herd total and day counts for one dairy source and the selected period |
 | `GET /api/v1/dairy/stats` | Dairy statistics |
 | `GET /api/v1/datasources` | List datasources (devices, files, APIs) |
 | `GET /api/v1/datasources/{id}` | Datasource by ID |
@@ -164,6 +165,12 @@ pairs a fully measured Cyprus energy day with its `estimated_herd_kg`, including
 measured zeroes. Excluded days report complete and expected hours and whether a
 herd estimate exists. `paired_days` counts points over the `expected_days` in the
 selected period. Pearson `r` is null for fewer than three pairs or a constant series.
+
+`dairy/period-summary` takes `site_id`, `datasource_id`, `start_date` and `end_date`
+(1–366 Cyprus calendar days, inclusive). `average_kg_per_cow` averages the recorded
+daily yields across `observed_days`. `estimated_herd_kg` sums daily herd estimates
+across `herd_days`. Both counts use the same `expected_days` denominator.
+A measure with no valid days returns null. A recorded zero counts as a reading.
 
 `dairy/monthly-yield` accepts `site_id`, `datasource_id` and an inclusive
 `end_date` in Cyprus. It returns twelve calendar months in chronological order.

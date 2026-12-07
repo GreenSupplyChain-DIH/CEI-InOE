@@ -439,13 +439,23 @@ class MilkYieldThiReportRead(BaseModel):
     r: Optional[float]
 
 
-class MonthlyMilkYieldRead(BaseModel):
-    month: date
+class MilkYieldSummary(BaseModel):
     average_kg_per_cow: Optional[float]
     observed_days: int
     estimated_herd_kg: Optional[float]
     herd_days: int
     expected_days: int
+
+
+class DairyPeriodSummaryRead(MilkYieldSummary):
+    site_id: int
+    datasource_id: int
+    start_date: date
+    end_date: date
+
+
+class MonthlyMilkYieldRead(MilkYieldSummary):
+    month: date
 
 
 class DairyProductionMonthlySummary(BaseModel):
