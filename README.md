@@ -103,6 +103,7 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 | `GET /api/v1/forecast/latest` | Latest forecast run as hourly forecast slots |
 | `GET /api/v1/forecast/history` | Forecast records filtered by valid-time window |
 | `GET /api/v1/solar/daily` | Daily PV readings including `net_grid_exchange_kwh` (import minus export). Either missing reading leaves the exchange null. |
+| `GET /api/v1/solar/period-summary` | Five independent kWh totals with day counts for one permitted PV source. Overview shares use paired readings; the Solar breakdowns require complete, balanced components. |
 | `GET /api/v1/dairy/daily` | Daily dairy production records with estimated herd output. `estimated_herd_kg` multiplies daily kg per cow by the animal count for that record. Missing or invalid inputs yield null. A valid zero yields 0. |
 | `GET /api/v1/dairy/latest` | Latest dairy production record |
 | `GET /api/v1/dairy/yield-vs-thi` | Milk yield per cow paired with daily mean THI, including THI coverage and Pearson r |

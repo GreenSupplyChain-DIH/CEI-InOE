@@ -582,6 +582,40 @@ class SolarDailyRead(SolarDailyBase):
         return value if value is not None and isfinite(value) else None
 
 
+class SolarTotalRead(BaseModel):
+    total_kwh: float | None
+    observed_days: int
+
+
+class SolarPeriodTotals(BaseModel):
+    pv_yield_kwh: SolarTotalRead
+    self_use_power_kwh: SolarTotalRead
+    ongrid_power_kwh: SolarTotalRead
+    buy_power_kwh: SolarTotalRead
+    use_power_kwh: SolarTotalRead
+
+
+class SolarShareRead(BaseModel):
+    onsite_kwh: float | None
+    basis_kwh: float | None
+    paired_days: int
+    percent: float | None
+
+
+class SolarPeriodSummaryRead(BaseModel):
+    site_id: int
+    datasource_id: int
+    start_date: date
+    end_date: date
+    expected_days: int
+    totals: SolarPeriodTotals
+    same_reading_days: bool = Field(description="All five totals use exactly the same calendar days.")
+    pv_self_consumption: SolarShareRead
+    solar_share_of_demand: SolarShareRead
+    balanced_generation_onsite_pct: float | None
+    balanced_demand_onsite_pct: float | None
+
+
 class SolarMonthlyBase(BaseModel):
     """Base schema for monthly solar/PV data."""
     ts: date
