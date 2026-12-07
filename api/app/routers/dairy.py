@@ -1,7 +1,8 @@
 """Dairy production endpoints."""
 
 from fastapi import APIRouter, Query, HTTPException, Depends
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -9,7 +10,7 @@ from app.db.queries import dairy as dairy_queries
 from app.config import settings
 from app.auth import AuthenticatedPrincipal, ensure_datasource_access, verify_api_key
 
-from shared import DairyProductionRead, MilkYieldThiReportRead, PaginatedDairyDailyResponse
+from shared import DairyProductionRead, MilkYieldThiReportRead, MonthlyMilkYieldRead, PaginatedDairyDailyResponse
 
 router = APIRouter()
 
@@ -58,6 +59,24 @@ async def get_dairy_production(
         page_size=page_size,
         total_pages=(total + page_size - 1) // page_size
     )
+
+
+@router.get("/monthly-yield", response_model=list[MonthlyMilkYieldRead])
+async def get_monthly_milk_yield(
+    site_id: int = Query(..., ge=1),
+    datasource_id: int = Query(..., ge=1, description="Dairy source at the selected site"),
+    end_date: date = Query(..., description="Last Cyprus calendar day (inclusive)"),
+    db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(verify_api_key),
+):
+    """Return twelve monthly averages per cow, estimated herd totals and their respective day counts."""
+    ensure_datasource_access(principal, datasource_id)
+    if end_date.year < 2 or end_date > datetime.now(ZoneInfo("Europe/Nicosia")).date():
+        raise HTTPException(status_code=422, detail="Select a valid historical end date")
+    report = dairy_queries.get_monthly_yield(db, site_id, datasource_id, end_date)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Datasource not found")
+    return report
 
 
 @router.get("/yield-vs-thi", response_model=MilkYieldThiReportRead)

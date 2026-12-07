@@ -1,13 +1,14 @@
 """Dairy production queries."""
 
-from datetime import date
+from calendar import monthrange
+from datetime import date, timedelta
 from math import isfinite
-from sqlalchemy import func
+from sqlalchemy import Date, Numeric, case, cast, func
 from sqlalchemy.orm import Session, undefer
 
 from app.db.queries import environmental
 from app.db.queries.correlations import pearson_r
-from shared import DairyProduction, Datasource, MilkYieldThiPairRead, MilkYieldThiReportRead
+from shared import DairyProduction, Datasource, MilkYieldThiPairRead, MilkYieldThiReportRead, MonthlyMilkYieldRead
 
 
 def get_production(
@@ -44,6 +45,53 @@ def get_production(
         .all()
     
     return records, total
+
+
+def get_monthly_yield(
+    db: Session, site_id: int, datasource_id: int, end_date: date,
+) -> list[MonthlyMilkYieldRead] | None:
+    """Summarize twelve calendar months for one dairy source through the selected day."""
+    months = [end_date.replace(day=1)]
+    for _ in range(11):
+        months.append((months[-1] - timedelta(days=1)).replace(day=1))
+    months.reverse()
+
+    month = func.date_trunc("month", DairyProduction.production_date).cast(Date)
+    milk = DairyProduction.day_production_per_cow_kg
+    finite_milk = case(((milk > cast("-Infinity", Numeric)) & (milk < cast("Infinity", Numeric)), milk))
+    herd = DairyProduction.estimated_herd_kg
+    rows = (
+        db.query(
+            month.label("month"),
+            func.avg(finite_milk).label("average_kg_per_cow"),
+            func.count(finite_milk).label("observed_days"),
+            func.sum(herd).label("estimated_herd_kg"),
+            func.count(herd).label("herd_days"),
+        )
+        .select_from(Datasource)
+        .outerjoin(DairyProduction, (DairyProduction.datasource_id == Datasource.id)
+                   & DairyProduction.production_date.between(months[0], end_date))
+        .filter(Datasource.site_id == site_id, Datasource.id == datasource_id,
+                Datasource.data_type.in_(("milk", "dairy")))
+        .group_by(month)
+        .all()
+    )
+    if not rows:
+        return None
+
+    by_month = {row.month: row for row in rows}
+    report = []
+    for start in months:
+        row = by_month.get(start)
+        report.append(MonthlyMilkYieldRead(
+            month=start,
+            expected_days=end_date.day if start == months[-1] else monthrange(start.year, start.month)[1],
+            average_kg_per_cow=row.average_kg_per_cow if row else None,
+            observed_days=row.observed_days if row else 0,
+            estimated_herd_kg=row.estimated_herd_kg if row else None,
+            herd_days=row.herd_days if row else 0,
+        ))
+    return report
 
 
 def get_milk_yield_vs_thi(

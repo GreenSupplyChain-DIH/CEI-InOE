@@ -439,6 +439,15 @@ class MilkYieldThiReportRead(BaseModel):
     r: Optional[float]
 
 
+class MonthlyMilkYieldRead(BaseModel):
+    month: date
+    average_kg_per_cow: Optional[float]
+    observed_days: int
+    estimated_herd_kg: Optional[float]
+    herd_days: int
+    expected_days: int
+
+
 class DairyProductionMonthlySummary(BaseModel):
     """Monthly summary of dairy production."""
     month: date
