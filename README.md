@@ -229,6 +229,14 @@ zero samples. `temperature_observed_hours` counts distinct hours with a temperat
 reading. `thi_observed_hours` counts distinct hours with at least one valid
 pair. `expected_hours` is the length of the local day (23, 24 or 25 hours).
 
+`reporting.v_env_thi_hourly` exposes one row per timestamp and environmental
+datasource, including historical readings from sensors currently offline.
+It retains the recorded temperature and humidity. `thi` is null when the
+temperature is missing or non-finite, or humidity is missing or outside
+[0, 100]. `local_date` is the Cyprus calendar date. `hour_start` is the
+absolute start of the UTC hour. Use `avg(thi)` across readings for the daily
+mean and count distinct `hour_start` values with a THI for hourly coverage.
+
 ---
 
 ## Configuration
