@@ -1,5 +1,7 @@
 """PostgreSQL tests for daily aggregation of hourly energy."""
 
+import csv
+import io
 import os
 from datetime import date, datetime, timedelta, timezone
 
@@ -145,6 +147,32 @@ def test_cyprus_hourly_slots_read_permitted_view_rows_and_fill_gaps(client, repo
     assert last["ts"] == "2026-10-24" and last["energy_kwh"] is None
     assert client.get(path, params={**params, "page": 3}).json()["data"] == []
     assert client.get(path, params={**params, "datasource_id": 2}).status_code == 404
+
+
+def test_export_scopes_by_site_and_grant_and_matches_daily_json(client, reporting_db):
+    app.dependency_overrides[get_db] = lambda: reporting_db
+    app.dependency_overrides[verify_api_key] = lambda: AuthenticatedPrincipal(
+        id=1, name="meter user", is_superuser=False, allowed_datasource_ids=frozenset({1}),
+    )
+    dates = {"start_date": "2026-10-24", "end_date": "2026-10-26"}
+    path = "/api/v1/energy/daily.csv"
+    response = client.get(path, params={"site_id": 1, **dates})
+    assert response.status_code == 200 and response.headers["content-type"].startswith("text/csv")
+    assert response.headers["cache-control"] == "private, no-store"
+    assert "attachment;" in response.headers["content-disposition"]
+    rows = list(csv.DictReader(io.StringIO(response.text)))
+    json_rows = client.get("/api/v1/energy/daily", params={
+        **dates, "timezone": "Europe/Nicosia", "hourly_slots_only": True,
+    }).json()["data"]
+    assert len(rows) == 3
+    for row, expected in zip(rows, json_rows, strict=True):
+        assert row == {"site_id": "1", **{k: "" if v is None else str(v) for k, v in expected.items()}}
+    assert rows[0]["energy_kwh"] == "" and float(rows[1]["energy_kwh"]) == 0
+    assert rows[1]["expected_hours"] == "25" and rows[1]["quality"] == "partial"
+    assert client.get(path, params={"site_id": 1, **dates, "datasource_id": 2}).status_code == 404
+    other = client.get(path, params={"site_id": 9, **dates})
+    assert other.status_code == 200 and other.text.splitlines() == response.text.splitlines()[:1]
+    assert client.get(path, params={"site_id": 1, **dates, "end_date": "2027-10-25"}).status_code == 400
 
 
 def test_cyprus_hourly_slots_preserve_history_for_unassigned_meter(energy_db):

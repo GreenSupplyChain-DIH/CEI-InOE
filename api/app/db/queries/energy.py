@@ -1,7 +1,7 @@
 """Energy queries."""
 
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from sqlalchemy import RowMapping, bindparam, func, text
@@ -407,10 +407,28 @@ def get_daily(
     hourly_slots_only: bool = False,
 ) -> tuple[list[DailyEnergyAggregate], int]:
     """Aggregate hourly facts for each eligible datasource and requested day."""
+    rows, total = _daily_rows(db, start_date, end_date, datasource_id, datasource_ids,
+                              page, page_size, timezone, hourly_slots_only)
+    return list(rows), total
+
+
+def daily_export_rows(
+    db: Session, site_id: int, start_date: date, end_date: date, datasource_ids: list[int] | None,
+) -> Iterator[DailyEnergyAggregate]:
+    rows, _ = _daily_rows(db, start_date, end_date, None, datasource_ids,
+                          1, None, "Europe/Nicosia", True, site_id=site_id)
+    return rows
+
+
+def _daily_rows(
+    db: Session, start_date: date, end_date: date, datasource_id: int | None,
+    datasource_ids: list[int] | None, page: int, page_size: int | None,
+    timezone: str, hourly_slots_only: bool, *, site_id: int | None = None,
+) -> tuple[Iterator[DailyEnergyAggregate], int]:
     conditions = ["data_type = 'energy'", "status = 'online'"]
     days = (end_date - start_date).days + 1
-    offset = (page - 1) * page_size
-    params: dict[str, date | int | str | list[int]] = {
+    offset = (page - 1) * (page_size or 0)
+    params: dict[str, date | int | str | list[int] | None] = {
         "start_date": start_date,
         "timezone": timezone,
         "hourly_slots_only": hourly_slots_only,
@@ -418,6 +436,9 @@ def get_daily(
         "offset": offset,
         "page_size": page_size,
     }
+    if site_id is not None:
+        conditions.append("site_id = :site_id")
+        params["site_id"] = site_id
     if datasource_id is not None:
         conditions.append("id = :datasource_id")
         params["datasource_id"] = datasource_id
@@ -432,7 +453,7 @@ def get_daily(
     meter_count, sited_count = db.execute(count_sql, params).one()
     total = meter_count * days
     if offset >= total:
-        return [], total
+        return iter(()), total
 
     calendar_sql = f"""
         WITH page AS (
@@ -498,8 +519,11 @@ def get_daily(
     if datasource_ids is not None:
         daily_sql = daily_sql.bindparams(bindparam("datasource_ids", expanding=True))
 
+    if page_size is None:
+        # A server-side cursor reads the complete export from one report query in batches.
+        daily_sql = daily_sql.execution_options(yield_per=1000)
     rows = db.execute(daily_sql, params).mappings()
-    return [DailyEnergyAggregate(**row) for row in rows], total
+    return (DailyEnergyAggregate(**row) for row in rows), total
 
 
 def get_latest_hourly(db: Session, datasource_id: int | None = None) -> FactEnergyHourly | None:

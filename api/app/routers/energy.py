@@ -1,6 +1,10 @@
 """Energy data endpoints."""
 
+import csv
+from tempfile import SpooledTemporaryFile
 from fastapi import APIRouter, Query, HTTPException, Depends
+from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 from datetime import date
 from typing import Literal
 from pydantic import PositiveInt
@@ -184,6 +188,44 @@ async def get_energy_vs_herd_production(
     return report
 
 
+def _daily_read(row: energy_queries.DailyEnergyAggregate) -> EnergyDailyAggregateRead:
+    quality = "missing" if row.observed_hours == 0 else (
+        "complete" if row.observed_hours == row.expected_hours else "partial"
+    )
+    return EnergyDailyAggregateRead(**vars(row), quality=quality,
+                                    coverage_percent=100.0 * row.observed_hours / row.expected_hours)
+
+
+@router.get("/daily.csv", response_class=StreamingResponse, responses={200: {"content": {"text/csv": {}}}})
+def export_daily_energy(
+    site_id: int = Query(..., ge=1),
+    start_date: date = Query(..., description="First Cyprus calendar day (inclusive)"),
+    end_date: date = Query(..., description="Last Cyprus calendar day (inclusive)"),
+    datasource_id: list[PositiveInt] | None = Query(None, description="Optional meter IDs; repeat to narrow the selection"),
+    db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(verify_api_key),
+):
+    """Download all daily rows for the caller's online energy meters at this site."""
+    meter_ids = _site_report_meter_ids(start_date, end_date, datasource_id, principal)
+    # Finish the database read before sending headers or releasing the request's DB session.
+    output = SpooledTemporaryFile(max_size=1 << 20, mode="w+", encoding="utf-8", newline="")
+    try:
+        writer = csv.DictWriter(output, fieldnames=["site_id", *EnergyDailyAggregateRead.model_fields])
+        writer.writeheader()
+        for row in energy_queries.daily_export_rows(db, site_id, start_date, end_date, meter_ids):
+            writer.writerow({"site_id": site_id, **_daily_read(row).model_dump(mode="json")})
+        output.seek(0)
+        return StreamingResponse(
+            iter(lambda: output.read(65536), ""), media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="energy-daily-{site_id}-{start_date}-{end_date}.csv"',
+                     "Cache-Control": "private, no-store"},
+            background=BackgroundTask(output.close),
+        )
+    except BaseException:
+        output.close()
+        raise
+
+
 @router.get("/daily", response_model=PaginatedEnergyDailyAggregateResponse)
 async def get_daily_energy(
     start_date: date = Query(..., description="Start date (inclusive)"),
@@ -232,25 +274,7 @@ async def get_daily_energy(
     )
     
     return PaginatedEnergyDailyAggregateResponse(
-        data=[
-            EnergyDailyAggregateRead(
-                datasource_id=r.datasource_id,
-                ts=r.ts,
-                energy_kwh=r.energy_kwh,
-                observed_hours=r.observed_hours,
-                expected_hours=r.expected_hours,
-                peak_hourly_kwh=r.peak_hourly_kwh,
-                first_peak_ts=r.first_peak_ts,
-                peak_hour_count=r.peak_hour_count,
-                latest_hourly_kwh=r.latest_hourly_kwh,
-                latest_hour_ts=r.latest_hour_ts,
-                quality="missing" if r.observed_hours == 0 else (
-                    "complete" if r.observed_hours == r.expected_hours else "partial"
-                ),
-                coverage_percent=100.0 * r.observed_hours / r.expected_hours,
-            )
-            for r in records
-        ],
+        data=[_daily_read(r) for r in records],
         total=total,
         page=page,
         page_size=page_size,

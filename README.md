@@ -93,6 +93,7 @@ Authentication: `X-API-Key: <API_KEY>` header on all `/api/v1/*` routes.
 | `GET /api/v1/energy/consumption-trends` | Monthly or seasonal consumption totals and daily averages for complete site days |
 | `GET /api/v1/energy/herd-production` | Daily pairs of site energy consumption and estimated herd milk production |
 | `GET /api/v1/energy/daily` | Daily energy consumption aggregated from hourly readings for online datasources |
+| `GET /api/v1/energy/daily.csv` | CSV of the same Cyprus hourly-slot daily rows, including missing days. Supply `site_id`, inclusive `start_date` and `end_date` (up to 366 days), and optionally repeat `datasource_id` to select meters. Restricted callers receive only their permitted meters at that site. Null values are empty CSV cells. |
 | `GET /api/v1/energy/latest` | Latest energy reading |
 | `GET /api/v1/energy/stats` | Energy data statistics |
 | `GET /api/v1/environmental/hourly` | Environmental sensor readings |
