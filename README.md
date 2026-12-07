@@ -194,6 +194,16 @@ to `UTC`. Pass `timezone=Europe/Nicosia` for Cyprus calendar days.
 the length of the reporting day (23, 24 or 25 hours in Cyprus). These counts
 determine `quality` and `coverage_percent`.
 
+The PostgreSQL view `reporting.v_energy_daily` groups elapsed, on-the-hour UTC
+facts by `site_id`, `datasource_id` and Cyprus `local_date`. It follows the
+daily endpoint's online energy meter selection. Each row gives `energy_kwh`,
+`observed_hours`, `expected_hours`, peak kWh with the first peak time and tie
+count, and the latest kWh and timestamp. Only finite readings contribute,
+including measured zeroes. A meter-day with no qualifying reading has no row.
+For a selected range, join the permitted meters and calendar dates to the view
+to include missing days with null kWh, zero observed hours and the full local
+day's expected hours.
+
 Each day also reports the highest hourly reading (`peak_hourly_kwh`), its
 first occurrence (`first_peak_ts`), and the number of hours tied at that value
 (`peak_hour_count`). The latest hourly reading is returned as `latest_hourly_kwh`
