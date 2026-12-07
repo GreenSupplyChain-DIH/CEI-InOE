@@ -32,7 +32,7 @@ def energy_db():
     with engine.connect() as connection:
         connection.execute(text("""
             CREATE TEMPORARY TABLE datasource (
-                id integer PRIMARY KEY, data_type text NOT NULL, status text NOT NULL
+                id integer PRIMARY KEY, data_type text NOT NULL, status text NOT NULL, site_id integer DEFAULT 1
             ) ON COMMIT DROP
         """))
         connection.execute(text("""
@@ -105,6 +105,55 @@ def test_daily_query_filters_access_and_online_energy_datasources(energy_db):
     records, total = get_daily(**kwargs, datasource_id=1)
     assert total == 1
     assert [row.datasource_id for row in records] == [1]
+
+
+@pytest.fixture
+def reporting_db(energy_db):
+    # Give the view an explicit result independent of the raw facts to exercise the API routing.
+    energy_db.execute(text("CREATE SCHEMA IF NOT EXISTS reporting"))
+    energy_db.execute(text("""
+        CREATE OR REPLACE VIEW reporting.v_energy_daily AS
+        SELECT site_id, datasource_id, date '2026-10-25' AS local_date, kwh AS energy_kwh,
+               2 AS observed_hours, 25 AS expected_hours, kwh AS peak_hourly_kwh,
+               timestamptz '2026-10-25 00:00Z' AS first_peak_ts, 2 AS peak_hour_count,
+               kwh AS latest_hourly_kwh, timestamptz '2026-10-25 01:00Z' AS latest_hour_ts
+        FROM (VALUES (1, 1, 0::double precision), (1, 2, 50), (9, 1, 100)) AS v(site_id, datasource_id, kwh)
+    """))
+    return energy_db
+
+
+def test_cyprus_hourly_slots_read_permitted_view_rows_and_fill_gaps(client, reporting_db):
+    app.dependency_overrides[get_db] = lambda: reporting_db
+    app.dependency_overrides[verify_api_key] = lambda: AuthenticatedPrincipal(
+        id=1, name="meter user", is_superuser=False, allowed_datasource_ids=frozenset({1}),
+    )
+    params = {"start_date": "2026-10-24", "end_date": "2026-10-26", "timezone": "Europe/Nicosia",
+              "hourly_slots_only": True, "page_size": 2}
+    path = "/api/v1/energy/daily"
+    first = client.get(path, params=params)
+    assert first.status_code == 200 and first.json()["total"] == 3 and first.json()["total_pages"] == 2
+    missing, partial = first.json()["data"]
+    assert (missing["ts"], missing["energy_kwh"], missing["observed_hours"], missing["expected_hours"],
+            missing["quality"], missing["peak_hour_count"]) == ("2026-10-26", None, 0, 24, "missing", 0)
+    assert partial == {
+        "datasource_id": 1, "ts": "2026-10-25", "energy_kwh": 0.0, "observed_hours": 2, "expected_hours": 25,
+        "peak_hourly_kwh": 0.0, "first_peak_ts": "2026-10-25T00:00:00Z", "peak_hour_count": 2,
+        "latest_hourly_kwh": 0.0, "latest_hour_ts": "2026-10-25T01:00:00Z",
+        "quality": "partial", "coverage_percent": 8.0,
+    }
+    last, = client.get(path, params={**params, "page": 2}).json()["data"]
+    assert last["ts"] == "2026-10-24" and last["energy_kwh"] is None
+    assert client.get(path, params={**params, "page": 3}).json()["data"] == []
+    assert client.get(path, params={**params, "datasource_id": 2}).status_code == 404
+
+
+def test_cyprus_hourly_slots_preserve_history_for_unassigned_meter(energy_db):
+    energy_db.execute(text("UPDATE datasource SET site_id = NULL WHERE id = 1"))
+    rows, total = get_daily(energy_db, date(2026, 1, 2), date(2026, 1, 2), datasource_id=1,
+                            timezone="Europe/Nicosia", hourly_slots_only=True)
+    row, = rows
+    # 22:00 and 23:00 UTC on Jan 1 also belong to Jan 2 in Cyprus.
+    assert total == 1 and (row.energy_kwh, row.observed_hours, row.expected_hours) == (5, 3, 24)
 
 
 def test_daily_endpoint_uses_hourly_aggregates(client, auth_headers, energy_db):

@@ -200,9 +200,11 @@ daily endpoint's online energy meter selection. Each row gives `energy_kwh`,
 `observed_hours`, `expected_hours`, peak kWh with the first peak time and tie
 count, and the latest kWh and timestamp. Only finite readings contribute,
 including measured zeroes. A meter-day with no qualifying reading has no row.
-For a selected range, join the permitted meters and calendar dates to the view
-to include missing days with null kWh, zero observed hours and the full local
-day's expected hours.
+`energy/daily` reads this view when `timezone=Europe/Nicosia`,
+`hourly_slots_only=true` and the selected meters belong to a site. It joins
+the permitted meters and calendar dates to include missing days with null kWh,
+zero observed hours and the full local day's expected hours. Apply the Alembic
+migrations before starting this version of the API.
 
 Each day also reports the highest hourly reading (`peak_hourly_kwh`), its
 first occurrence (`first_peak_ts`), and the number of hours tied at that value

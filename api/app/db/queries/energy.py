@@ -409,12 +409,13 @@ def get_daily(
     """Aggregate hourly facts for each eligible datasource and requested day."""
     conditions = ["data_type = 'energy'", "status = 'online'"]
     days = (end_date - start_date).days + 1
+    offset = (page - 1) * page_size
     params: dict[str, date | int | str | list[int]] = {
         "start_date": start_date,
         "timezone": timezone,
         "hourly_slots_only": hourly_slots_only,
         "days": days,
-        "offset": (page - 1) * page_size,
+        "offset": offset,
         "page_size": page_size,
     }
     if datasource_id is not None:
@@ -425,10 +426,17 @@ def get_daily(
         params["datasource_ids"] = datasource_ids
 
     eligible = " AND ".join(conditions)
-    count_sql = text(f"SELECT count(*) FROM datasource WHERE {eligible}")
-    daily_sql = text(f"""
+    count_sql = text(f"SELECT count(*), count(site_id) FROM datasource WHERE {eligible}")
+    if datasource_ids is not None:
+        count_sql = count_sql.bindparams(bindparam("datasource_ids", expanding=True))
+    meter_count, sited_count = db.execute(count_sql, params).one()
+    total = meter_count * days
+    if offset >= total:
+        return [], total
+
+    calendar_sql = f"""
         WITH page AS (
-            SELECT d.id AS datasource_id, CAST(:start_date AS date) + n.day_offset AS day
+            SELECT d.id AS datasource_id, d.site_id, CAST(:start_date AS date) + n.day_offset AS day
             FROM datasource AS d
             CROSS JOIN generate_series(0, :days - 1) AS n(day_offset)
             WHERE {eligible}
@@ -436,11 +444,29 @@ def get_daily(
             OFFSET :offset LIMIT :page_size
         ), bounds AS (
             -- Stored timestamps are UTC. Convert each midnight separately across DST changes.
-            SELECT datasource_id, day,
+            SELECT datasource_id, site_id, day,
                    (CAST(day AS timestamp) AT TIME ZONE :timezone) AT TIME ZONE 'UTC' AS utc_start,
                    (CAST(day + 1 AS timestamp) AT TIME ZONE :timezone) AT TIME ZONE 'UTC' AS utc_end
             FROM page
-        ), readings AS (
+        )
+    """
+    # Older meters without a site are outside the reporting view but still have a daily history.
+    if timezone == "Europe/Nicosia" and hourly_slots_only and sited_count == meter_count:
+        daily_sql = text(calendar_sql + """
+            SELECT b.datasource_id, b.day AS ts, v.energy_kwh, coalesce(v.observed_hours, 0) AS observed_hours,
+                   coalesce(v.expected_hours, CAST(extract(epoch FROM b.utc_end - b.utc_start) / 3600 AS int))
+                       AS expected_hours,
+                   v.peak_hourly_kwh, v.first_peak_ts, coalesce(v.peak_hour_count, 0) AS peak_hour_count,
+                   v.latest_hourly_kwh, v.latest_hour_ts
+            FROM bounds AS b
+            LEFT JOIN reporting.v_energy_daily AS v
+              ON v.site_id = b.site_id AND v.datasource_id = b.datasource_id AND v.local_date = b.day
+             AND v.datasource_id IN (SELECT datasource_id FROM page)
+             AND v.local_date BETWEEN (SELECT min(day) FROM page) AND (SELECT max(day) FROM page)
+            ORDER BY b.day DESC, b.datasource_id
+        """)
+    else:
+        daily_sql = text(calendar_sql + """, readings AS (
             SELECT b.*, h.ts, h.energy_kwh,
                    CASE WHEN h.ts = date_trunc('hour', h.ts)
                          AND h.ts <= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
@@ -468,12 +494,10 @@ def get_daily(
         FROM ranked AS r
         GROUP BY datasource_id, day, utc_start, utc_end, peak_kwh, latest_ts
         ORDER BY day DESC, datasource_id ASC
-    """)
+        """)
     if datasource_ids is not None:
-        count_sql = count_sql.bindparams(bindparam("datasource_ids", expanding=True))
         daily_sql = daily_sql.bindparams(bindparam("datasource_ids", expanding=True))
 
-    total = db.execute(count_sql, params).scalar_one() * days
     rows = db.execute(daily_sql, params).mappings()
     return [DailyEnergyAggregate(**row) for row in rows], total
 
