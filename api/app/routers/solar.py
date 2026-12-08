@@ -9,7 +9,10 @@ from app.db.queries import solar as solar_queries
 from app.config import settings
 from app.auth import AuthenticatedPrincipal, ensure_datasource_access, verify_api_key
 
-from shared import SolarHourlyRead, SolarDailyRead, SolarMonthlyRead, PaginatedResponse
+from shared import (
+    PaginatedResponse, PaginatedSolarDailyResponse, SolarDailyRead, SolarHourlyRead,
+    SolarMonthlyRead, SolarPeriodSummaryRead,
+)
 
 router = APIRouter()
 
@@ -60,7 +63,7 @@ async def get_hourly_solar(
     )
 
 
-@router.get("/daily", response_model=PaginatedResponse)
+@router.get("/daily", response_model=PaginatedSolarDailyResponse)
 async def get_daily_solar(
     start_date: date = Query(..., description="Start date (inclusive)"),
     end_date: date = Query(..., description="End date (inclusive)"),
@@ -97,13 +100,32 @@ async def get_daily_solar(
         page_size=page_size
     )
     
-    return PaginatedResponse(
+    return PaginatedSolarDailyResponse(
         data=[SolarDailyRead.model_validate(r) for r in records],
         total=total,
         page=page,
         page_size=page_size,
         total_pages=(total + page_size - 1) // page_size
     )
+
+
+@router.get("/period-summary", response_model=SolarPeriodSummaryRead)
+async def get_solar_period_summary(
+    site_id: int = Query(..., ge=1),
+    datasource_id: int = Query(..., ge=1, description="PV source at the selected site"),
+    start_date: date = Query(..., description="First calendar day (inclusive)"),
+    end_date: date = Query(..., description="Last calendar day (inclusive)"),
+    db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(verify_api_key),
+):
+    """Return daily kWh totals, coverage and solar shares for one source and period."""
+    ensure_datasource_access(principal, datasource_id)
+    if start_date > end_date or (end_date - start_date).days >= 366:
+        raise HTTPException(status_code=400, detail="Select a date range of 1 to 366 days")
+    report = solar_queries.get_period_summary(db, site_id, datasource_id, start_date, end_date)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Datasource not found")
+    return report
 
 
 @router.get("/monthly", response_model=PaginatedResponse)

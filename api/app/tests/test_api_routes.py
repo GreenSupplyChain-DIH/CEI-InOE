@@ -266,7 +266,12 @@ def test_energy_routes(client, auth_headers, monkeypatch, db):
 
     def fake_get_daily(**kwargs):
         calls["daily"] = kwargs
-        return [energy.energy_queries.DailyEnergyAggregate(10, date(2026, 1, 1), 120.5, 24)], 1
+        peak = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+        return [energy.energy_queries.DailyEnergyAggregate(
+            10, peak.date(), 120.5, 24, 24,
+            peak_hourly_kwh=20.0, first_peak_ts=peak, peak_hour_count=1,
+            latest_hourly_kwh=0.0, latest_hour_ts=peak.replace(hour=23),
+        )], 1
 
     monkeypatch.setattr(energy.energy_queries, "get_hourly", fake_get_hourly)
     monkeypatch.setattr(energy.energy_queries, "get_daily", fake_get_daily)
@@ -298,9 +303,13 @@ def test_energy_routes(client, auth_headers, monkeypatch, db):
     assert daily.status_code == 200
     assert daily.json()["data"][0] == {
         "datasource_id": 10, "ts": "2026-01-01", "energy_kwh": 120.5,
+        "observed_hours": 24, "expected_hours": 24,
+        "peak_hourly_kwh": 20.0, "first_peak_ts": "2026-01-01T12:00:00Z", "peak_hour_count": 1,
+        "latest_hourly_kwh": 0.0, "latest_hour_ts": "2026-01-01T23:00:00Z",
         "quality": "complete", "coverage_percent": 100.0,
     }
     assert calls["daily"]["datasource_ids"] is None
+    assert calls["daily"]["timezone"] == "UTC"
 
     latest = client.get("/api/v1/energy/latest", headers=auth_headers, params={"datasource_id": 10})
     assert latest.status_code == 200
@@ -327,9 +336,16 @@ def test_daily_energy_quality_pagination_and_date_limit(client, auth_headers, mo
 
     def fake_get_daily(**kwargs):
         calls.append(kwargs)
+        hour = datetime(2026, 1, 2, 11, tzinfo=timezone.utc)
         return [
-            energy.energy_queries.DailyEnergyAggregate(10, date(2026, 1, 2), 3.0, 12),
-            energy.energy_queries.DailyEnergyAggregate(11, date(2026, 1, 2), None, 0),
+            energy.energy_queries.DailyEnergyAggregate(
+                10, hour.date(), 3.0, 12, 24, peak_hourly_kwh=3.0, first_peak_ts=hour,
+                peak_hour_count=1, latest_hourly_kwh=3.0, latest_hour_ts=hour,
+            ),
+            energy.energy_queries.DailyEnergyAggregate(
+                11, hour.date(), None, 0, 24, peak_hourly_kwh=None, first_peak_ts=None,
+                peak_hour_count=0, latest_hourly_kwh=None, latest_hour_ts=None,
+            ),
         ], 4
 
     monkeypatch.setattr(energy.energy_queries, "get_daily", fake_get_daily)
@@ -341,8 +357,14 @@ def test_daily_energy_quality_pagination_and_date_limit(client, auth_headers, mo
     assert response.json() == {
         "data": [
             {"datasource_id": 10, "ts": "2026-01-02", "energy_kwh": 3.0,
+             "observed_hours": 12, "expected_hours": 24,
+             "peak_hourly_kwh": 3.0, "first_peak_ts": "2026-01-02T11:00:00Z", "peak_hour_count": 1,
+             "latest_hourly_kwh": 3.0, "latest_hour_ts": "2026-01-02T11:00:00Z",
              "quality": "partial", "coverage_percent": 50.0},
             {"datasource_id": 11, "ts": "2026-01-02", "energy_kwh": None,
+             "observed_hours": 0, "expected_hours": 24,
+             "peak_hourly_kwh": None, "first_peak_ts": None, "peak_hour_count": 0,
+             "latest_hourly_kwh": None, "latest_hour_ts": None,
              "quality": "missing", "coverage_percent": 0.0},
         ],
         "total": 4, "page": 2, "page_size": 2, "total_pages": 2,
@@ -422,7 +444,7 @@ def test_environmental_error_paths(client, auth_headers, monkeypatch):
 
 
 def test_dairy_routes(client, auth_headers, monkeypatch):
-    monkeypatch.setattr(dairy.dairy_queries, "get_production", lambda **kwargs: ([dairy_record()], 1))
+    monkeypatch.setattr(dairy.dairy_queries, "get_production", lambda **kwargs: ([dairy_record(estimated_herd_kg=2745.6)], 1))
     monkeypatch.setattr(dairy.dairy_queries, "get_latest", lambda session, datasource_id: dairy_record())
     monkeypatch.setattr(dairy.dairy_queries, "get_stats", lambda session: {"animals": 88})
 
@@ -433,6 +455,7 @@ def test_dairy_routes(client, auth_headers, monkeypatch):
     )
     assert daily.status_code == 200
     assert daily.json()["data"][0]["number_of_animals"] == 88
+    assert daily.json()["data"][0]["estimated_herd_kg"] == 2745.6
 
     latest = client.get("/api/v1/dairy/latest", headers=auth_headers, params={"datasource_id": 12})
     assert latest.status_code == 200
@@ -459,7 +482,7 @@ def test_dairy_error_paths(client, auth_headers, monkeypatch):
 
 def test_solar_routes(client, auth_headers, monkeypatch):
     monkeypatch.setattr(solar.solar_queries, "get_hourly", lambda **kwargs: ([solar_record()], 1))
-    monkeypatch.setattr(solar.solar_queries, "get_daily", lambda **kwargs: ([solar_record(ts=date(2026, 1, 1))], 1))
+    monkeypatch.setattr(solar.solar_queries, "get_daily", lambda **kwargs: ([solar_record(ts=date(2026, 1, 1), net_grid_exchange_kwh=-10.1)], 1))
     monkeypatch.setattr(solar.solar_queries, "get_monthly", lambda **kwargs: ([solar_record(ts=date(2026, 1, 1))], 1))
     monkeypatch.setattr(solar.solar_queries, "get_latest_hourly", lambda session, datasource_id: solar_record())
     monkeypatch.setattr(solar.solar_queries, "get_stats", lambda session: {"pv_yield_kwh": 45.5})
@@ -471,6 +494,8 @@ def test_solar_routes(client, auth_headers, monkeypatch):
             params={"start_date": "2026-01-01", "end_date": "2026-01-02", "datasource_id": 13, "page_size": 2},
         )
         assert response.status_code == 200
+        if path.endswith("/daily"):
+            assert response.json()["data"][0]["net_grid_exchange_kwh"] == -10.1
         assert response.json()["data"][0]["pv_yield_kwh"] == 45.5
 
     latest = client.get("/api/v1/solar/latest", headers=auth_headers, params={"datasource_id": 13})
