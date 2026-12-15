@@ -2,12 +2,12 @@
 """
 Tago.io Energy Data Fetcher with Full Pipeline
 ===============================================
-Fetches hourly and daily energy consumption data from Tago.io API
+Fetches hourly energy consumption data from Tago.io API
 and processes it through the full ingestor pipeline, filling all
 database tables:
   - ingest_file: File/API fetch metadata
-  - staging_energy_hourly/daily: Staging data
-  - fact_energy_hourly/daily: Final energy data
+  - staging_energy_hourly: Staging data
+  - fact_energy_hourly: Final energy data
   - pipeline_execution: Pipeline stage tracking
   - data_quality_checks: Validation results
   - api_fetch_cursor: Cursor for incremental fetches
@@ -19,10 +19,6 @@ Usage:
 
     # Fetch data for ALL devices from database
     python fetch_tago_with_pipeline.py --all-devices --start-date 2025-01-01 --end-date 2025-01-31
-
-    # Fetch both hourly and daily data
-    python fetch_tago_with_pipeline.py --all-devices --start-date 2025-01-01 --end-date 2025-01-31 \
-                                       --granularity both
 
     # Dry run (fetch but don't save)
     python fetch_tago_with_pipeline.py --all-devices --start-date 2025-01-01 --end-date 2025-01-31 --dry-run
@@ -65,17 +61,15 @@ logger = logging.getLogger(__name__)
 
 TAGO_API_URL = os.environ.get('TAGO_API_URL', 'https://api.tago.io')
 DB_DSN = os.environ.get('DB_DSN', '')
-MAPPINGS_DIR = os.path.join(PROJECT_ROOT, 'ingestor', 'app', 'mappings')
+MAPPINGS_DIR = os.path.join(PROJECT_ROOT, 'ingestor', 'mappings')
 
 # Variable name mapping
 VARIABLE_MAP = {
     'hourly': 'hourly_consumption',
-    'daily': 'diffday',
 }
 
 MAPPING_MAP = {
     'hourly': 'api_energy_hourly.yaml',
-    'daily': 'api_energy_daily.yaml',
 }
 
 
@@ -262,9 +256,9 @@ def process_with_pipeline(
         Dictionary with pipeline execution results
     """
     device_id = device['device_id']
-    variable = VARIABLE_MAP.get(granularity, 'hourly_consumption')
+    variable = VARIABLE_MAP[granularity]
     endpoint_id = f"{device_id}:{variable}"
-    mapping_file = os.path.join(MAPPINGS_DIR, MAPPING_MAP.get(granularity, 'api_energy_hourly.yaml'))
+    mapping_file = os.path.join(MAPPINGS_DIR, MAPPING_MAP[granularity])
     
     if dry_run:
         logger.info(f"[DRY RUN] Would process {len(records)} records through pipeline")
@@ -444,7 +438,7 @@ def main():
     # Options
     parser.add_argument(
         '--granularity', '-g',
-        choices=['hourly', 'daily', 'both'],
+        choices=['hourly'],
         default='hourly',
         help='Data granularity (default: hourly)'
     )
@@ -503,20 +497,11 @@ def main():
         logger.error("No valid devices to process")
         sys.exit(1)
     
-    # Determine granularities to fetch
-    granularities = ['hourly', 'daily'] if args.granularity == 'both' else [args.granularity]
-    
-    # Fetch data for each device and granularity
     results = []
-    for granularity in granularities:
-        logger.info(f"\n{'='*60}")
-        logger.info(f"Processing {granularity.upper()} data through pipeline")
-        logger.info(f"{'='*60}")
-        
-        for device in devices:
-            result = fetch_device_data(device, start_date, end_date, granularity, args.dry_run)
-            results.append(result)
-    
+    for device in devices:
+        result = fetch_device_data(device, start_date, end_date, args.granularity, args.dry_run)
+        results.append(result)
+
     # Summary
     print("\n" + "="*60)
     print("PIPELINE EXECUTION SUMMARY")

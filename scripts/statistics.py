@@ -127,26 +127,15 @@ def analyze_milk_production(conn):
 SQL_ENERGY_HOURLY = """
 SELECT
     d.alias AS device,
-    d.device_id,
+    d.external_id AS device_id,
     feh.ts,
     EXTRACT(hour FROM feh.ts) AS hour,
     EXTRACT(dow FROM feh.ts) AS day_of_week,
     DATE(feh.ts) AS date,
     feh.energy_kwh
 FROM fact_energy_hourly feh
-JOIN generic_device d ON d.id = feh.device_id
+JOIN datasource d ON d.id = feh.datasource_id
 ORDER BY d.alias, feh.ts
-"""
-
-SQL_ENERGY_DAILY = """
-SELECT
-    d.alias AS device,
-    d.device_id,
-    fed.ts AS date,
-    fed.energy_kwh
-FROM fact_energy_daily fed
-JOIN generic_device d ON d.id = fed.device_id
-ORDER BY d.alias, fed.ts
 """
 
 
@@ -159,12 +148,13 @@ def analyze_energy_consumption(conn):
     # Hourly data for peak analysis
     df_hourly = pd.read_sql(SQL_ENERGY_HOURLY, conn, parse_dates=['ts', 'date'])
 
-    # Daily data for trends
-    df_daily = pd.read_sql(SQL_ENERGY_DAILY, conn, parse_dates=['date'])
-
     if df_hourly.empty:
         print("No energy data available.")
-        return None, None
+        return df_hourly, pd.DataFrame(), pd.DataFrame()
+
+    df_daily = df_hourly.groupby(
+        ['device', 'device_id', 'date'], as_index=False, dropna=False
+    )['energy_kwh'].sum(min_count=1)
 
     devices = df_hourly['device'].dropna().unique()
     print(f"\n--- Found {len(devices)} device(s) ---")
@@ -176,7 +166,7 @@ def analyze_energy_consumption(conn):
         dev_daily = df_daily[df_daily['device'] == device]
 
         # Daily totals
-        daily_totals = dev_hourly.groupby('date')['energy_kwh'].sum()
+        daily_totals = dev_daily['energy_kwh']
 
         stats = {
             'device': device,
@@ -312,7 +302,7 @@ WITH daily_energy_by_device AS (
         d.alias AS device,
         SUM(feh.energy_kwh) AS daily_kwh
     FROM fact_energy_hourly feh
-    JOIN generic_device d ON d.id = feh.device_id
+    JOIN datasource d ON d.id = feh.datasource_id
     GROUP BY DATE(feh.ts), d.alias
 ),
 daily_energy_total AS (
@@ -457,7 +447,7 @@ WITH daily_energy_by_device AS (
         d.alias AS device,
         SUM(feh.energy_kwh) AS daily_kwh
     FROM fact_energy_hourly feh
-    JOIN generic_device d ON d.id = feh.device_id
+    JOIN datasource d ON d.id = feh.datasource_id
     GROUP BY DATE(feh.ts), d.alias
 ),
 env_daily AS (

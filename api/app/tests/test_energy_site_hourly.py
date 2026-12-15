@@ -61,6 +61,26 @@ def site_db():
     engine.dispose()
 
 
+def test_stats_count_distinct_utc_meter_days_from_hourly_readings(client, auth_headers, site_db):
+    site_db.execute(text("SET LOCAL TIME ZONE 'Europe/Nicosia'"))
+    site_db.execute(text("ALTER TABLE fact_energy_hourly ADD COLUMN source_device_id text"))
+    site_db.execute(text("""
+        INSERT INTO fact_energy_hourly (source_batch_id, datasource_id, ts, energy_kwh) VALUES
+            (20, 1, '2025-10-25 23:00', 0),
+            (NULL, 1, '2025-10-25 23:15', 1),
+            (20, NULL, '2025-10-25 23:00', 0),
+            (20, 2, '2025-10-27 00:00', 'NaN'),
+            (NULL, NULL, '2025-10-28 00:00', 4)
+    """))
+    response = client.get("/api/v1/energy/stats", headers=auth_headers)
+    assert response.status_code == 200
+    stats = response.json()
+    assert stats["daily_count"] == 5
+    assert stats["daily_devices"] == 3
+    assert stats["daily_first"] == "2025-10-25"
+    assert stats["daily_last"] == "2025-10-26"
+
+
 def test_site_hourly_sums_elapsed_slots_and_keeps_both_autumn_hours(client, auth_headers, site_db):
     def page(number):
         response = client.get(PATH, params={**PARAMS, "page_size": 5, "page": number}, headers=auth_headers)

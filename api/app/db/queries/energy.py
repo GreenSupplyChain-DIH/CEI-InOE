@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.db.queries.correlations import pearson_r
 from shared import (
-    FactEnergyHourly, FactEnergyDaily, IngestBatch, SiteEnergyHourRead, SiteEnergyDayRead,
+    FactEnergyHourly, IngestBatch, SiteEnergyHourRead, SiteEnergyDayRead,
     EnergyMeterComparisonRead, MeterEnergyTotalRead, EnergyConsumptionTrendsRead, EnergyTrendBucketRead, EnergyTrendInterval,
     PeakHoursByWeekdayRead, SitePeakDayRead, WeekdayPeakHourRead,
     DairyProduction, Datasource, HerdEnergyReportRead, HerdEnergyPairRead, ExcludedHerdEnergyDayRead,
@@ -553,14 +553,20 @@ def get_stats(db: Session) -> dict:
         func.count(func.distinct(FactEnergyHourly.source_device_id)).label('devices')
     ).first()
     
-    # Daily stats
-    daily_stats = db.query(
-        func.count(FactEnergyDaily.energy_id).label('count'),
-        func.min(FactEnergyDaily.ts).label('first'),
-        func.max(FactEnergyDaily.ts).label('last'),
-        func.count(func.distinct(FactEnergyDaily.source_device_id)).label('devices')
-    ).first()
-    
+    # Count UTC meter-days across all sources, including offline meters.
+    daily_stats = db.execute(text("""
+        WITH meter_days AS (
+            SELECT DISTINCT d.id AS meter_id, h.ts::date AS day
+            FROM fact_energy_hourly AS h
+            LEFT JOIN ingest_batch AS b ON h.datasource_id IS NULL AND b.batch_id = h.source_batch_id
+            JOIN datasource AS d ON d.id = COALESCE(h.datasource_id, b.datasource_id)
+            WHERE d.data_type = 'energy'
+              AND h.energy_kwh > '-Infinity'::double precision AND h.energy_kwh < 'Infinity'::double precision
+        )
+        SELECT count(*) AS count, min(day) AS first, max(day) AS last, count(DISTINCT meter_id) AS devices
+        FROM meter_days
+    """)).one()
+
     return {
         "hourly_count": hourly_stats.count or 0,
         "daily_count": daily_stats.count or 0,

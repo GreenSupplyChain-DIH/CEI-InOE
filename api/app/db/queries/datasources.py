@@ -11,7 +11,6 @@ from shared import (
     Datasource,
     IngestBatch,
     FactEnergyHourly,
-    FactEnergyDaily,
     EnvironmentalMetrics,
     DairyProduction,
     FactSolarHourly,
@@ -158,7 +157,6 @@ def purge_datasource(db: Session, datasource_id: int) -> dict[str, int]:
     # 2. Fact tables — direct FK to datasource
     for Model in (
         FactEnergyHourly,
-        FactEnergyDaily,
         EnvironmentalMetrics,
         DairyProduction,
         FactSolarHourly,

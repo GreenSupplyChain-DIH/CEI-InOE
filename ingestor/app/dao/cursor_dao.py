@@ -148,30 +148,12 @@ class CursorDAO(BaseCoreDAO):
         )
         return self.scalar(stmt)
 
-    def get_max_energy_timestamp(self, datasource_id: int, granularity: str = 'hourly') -> datetime | None:
-        """
-        Get max timestamp from energy fact table for cursor fallback.
-        
-        Args:
-            datasource_id: Internal datasource identifier
-            granularity: 'hourly' or 'daily'
-            
-        Returns:
-            Most recent timestamp or None
-        """
-        from shared import FactEnergyHourly, FactEnergyDaily, Datasource
+    def get_max_energy_timestamp(self, datasource_id: int) -> datetime | None:
+        """Latest hourly reading for cursor fallback."""
+        from shared import FactEnergyHourly
         from sqlalchemy import select, func
-        
-        # Choose table based on granularity
-        Model = FactEnergyHourly if granularity == 'hourly' else FactEnergyDaily
-        table = Model.__table__
-        datasource_table = Datasource.__table__
-        
-        # Join with datasource to resolve external_id to internal id
-        stmt = select(func.max(table.c.ts)).select_from(
-            table.join(datasource_table, table.c.datasource_id == datasource_table.c.id)
-        ).where(
-            datasource_table.c.id == datasource_id
+
+        stmt = select(func.max(FactEnergyHourly.ts)).where(
+            FactEnergyHourly.datasource_id == datasource_id
         )
-        
         return self.scalar(stmt)

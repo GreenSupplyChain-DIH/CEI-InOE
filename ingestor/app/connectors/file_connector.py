@@ -304,7 +304,10 @@ class FileConnector(BaseConnector):
                 mapping, datasource_ext_id = 'dairy_production', 'lelyna'
             elif {'date and time'} & cols and len(df.columns) == 2:
                 second_col = [c for c in df.columns if c.lower() != 'date and time'][0]
-                mapping = 'energy_hourly' if 'hourly' in second_col.lower() else 'energy_daily'
+                if 'hourly' not in second_col.lower():
+                    logger.warning("Unsupported energy file: expected hourly readings")
+                    return {}
+                mapping = 'energy_hourly'
                 m = re.match(r'^([a-f0-9]{20,})-', fname)
                 datasource_ext_id = m.group(1) if m else 'unknown'
             else:
@@ -315,7 +318,7 @@ class FileConnector(BaseConnector):
             return {
                 'mapping': f"{self.mappings_dir}/{mapping}.yaml" if mapping else None,
                 'datasource_external_id': datasource_ext_id,
-                'granularity': granularity or 'daily',
+                'granularity': 'hourly' if mapping == 'energy_hourly' else granularity or 'daily',
                 'start_date': start_date,
                 'end_date': end_date,
             }
