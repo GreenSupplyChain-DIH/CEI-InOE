@@ -284,24 +284,6 @@ class HerdEnergyReportRead(BaseModel):
     r: Optional[float] = Field(description="Pearson correlation across paired days with at least three pairs and variation in both series.")
 
 
-class EnergyDailyBase(BaseModel):
-    """Base schema for daily energy data."""
-    ts: date
-    energy_kwh: float
-
-
-class EnergyDailyRead(EnergyDailyBase):
-    """Schema for reading daily energy data."""
-    model_config = ConfigDict(from_attributes=True)
-    
-    energy_id: int
-    source_type: str
-    source_batch_id: Optional[UUID] = None
-    source_device_id: Optional[str] = None
-    datasource_id: Optional[int] = None
-    ingested_at: Optional[datetime] = None
-
-
 class EnergyDailyAggregateRead(BaseModel):
     """Daily consumption calculated from hourly readings."""
     datasource_id: int

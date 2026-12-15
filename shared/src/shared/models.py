@@ -236,36 +236,6 @@ class FactEnergyHourly(Base):
     )
 
 
-class FactEnergyDaily(Base):
-    """Daily energy consumption aggregates."""
-    __tablename__ = "fact_energy_daily"
-
-    energy_id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    ts: Mapped[date] = mapped_column(Date, nullable=False)
-    energy_kwh: Mapped[float] = mapped_column(Float, nullable=False)
-
-    # Source tracking
-    source_type: Mapped[str] = mapped_column(String(32), default="csv")
-    source_batch_id: Mapped[Optional[UUID]] = mapped_column(UUID(as_uuid=True),
-                                                             ForeignKey("ingest_batch.batch_id"))
-    source_api_endpoint: Mapped[Optional[str]] = mapped_column(Text)
-    source_device_id: Mapped[Optional[str]] = mapped_column(String(64))
-    datasource_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("datasource.id"))
-
-    # Timestamps
-    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
-    __table_args__ = (
-        UniqueConstraint("source_batch_id", "ts", name="uq_energy_daily_batch_ts"),
-        UniqueConstraint("datasource_id", "ts", name="uq_energy_daily_datasource_ts"),
-        Index("idx_energy_daily_ts", "ts"),
-        Index("idx_energy_daily_source", "source_type", "source_device_id"),
-        Index("idx_energy_daily_batch", "source_batch_id"),
-        Index("idx_energy_daily_datasource", "datasource_id"),
-    )
-
-
 class EnvironmentalMetrics(Base):
     """Environmental/weather sensor readings."""
     __tablename__ = "environmental_metrics"

@@ -210,6 +210,12 @@ the permitted meters and calendar dates to include missing days with null kWh,
 zero observed hours and the full local day's expected hours. Apply the Alembic
 migrations before starting this version of the API.
 
+Energy ingestion accepts hourly readings only. Stop legacy daily imports before
+upgrading. The migration refuses to drop a nonempty `fact_energy_daily` table.
+If it stops, back up and reconcile those rows against hourly readings first.
+The superuser `energy/stats` daily counts cover distinct UTC meter-days with
+finite readings across all meters, including offline meters.
+
 Each day also reports the highest hourly reading (`peak_hourly_kwh`), its
 first occurrence (`first_peak_ts`), and the number of hours tied at that value
 (`peak_hour_count`). The latest hourly reading is returned as `latest_hourly_kwh`
