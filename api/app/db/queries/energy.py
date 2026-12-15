@@ -63,9 +63,13 @@ _SITE_READINGS_SQL = """
         FROM slots AS p CROSS JOIN meters AS m
         JOIN fact_energy_hourly AS h ON h.ts = (p.ts AT TIME ZONE m.zone)
             AND (h.ts AT TIME ZONE m.zone) = p.ts
-            AND (h.datasource_id = m.id OR h.datasource_id IS NULL)
-        -- Older facts identify the meter only through its ingest batch.
-        JOIN ingest_batch AS b ON b.batch_id = h.source_batch_id AND b.datasource_id = m.id
+            AND (
+                h.datasource_id = m.id
+                OR (h.datasource_id IS NULL AND EXISTS (
+                    SELECT 1 FROM ingest_batch AS b
+                    WHERE b.batch_id = h.source_batch_id AND b.datasource_id = m.id
+                ))
+            )
         ORDER BY p.ts, m.id, h.ingested_at DESC NULLS LAST, h.energy_id DESC
     )
 """

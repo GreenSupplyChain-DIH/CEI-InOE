@@ -79,6 +79,41 @@ def test_site_hourly_sums_elapsed_slots_and_keeps_both_autumn_hours(client, auth
         assert (row["energy_kwh"], row["observed_meters"], row["expected_meters"]) == (kwh, meters, 2)
 
 
+def test_site_reports_prefer_fact_meter_and_fall_back_to_batch_only_for_legacy_rows(client, auth_headers, site_db):
+    site_db.execute(text("""
+        INSERT INTO fact_energy_hourly (source_batch_id, datasource_id, ts, energy_kwh) VALUES
+            (NULL, 1,    '2025-02-01 09:00', 3),
+            (20,   NULL, '2025-02-01 09:00', 4),
+            (20,   1,    '2025-02-01 10:00', 5),
+            (10,   3,    '2025-02-01 10:00', 99),
+            (NULL, NULL, '2025-02-01 11:00', 99)
+    """))
+    params = {**PARAMS, "start_date": "2025-02-01", "end_date": "2025-02-01"}
+    hourly = client.get(PATH, params=params, headers=auth_headers)
+    assert hourly.status_code == 200
+    measured = {datetime.fromisoformat(row["ts"]): (row["energy_kwh"], row["observed_meters"])
+                for row in hourly.json()["data"] if row["observed_meters"]}
+    assert measured == {
+        datetime(2025, 2, 1, 9, tzinfo=timezone.utc): (7, 2),
+        datetime(2025, 2, 1, 10, tzinfo=timezone.utc): (5, 1),
+    }
+    daily = client.get(DAILY_PATH, params=params, headers=auth_headers)
+    assert daily.status_code == 200
+    assert daily.json()["data"] == [
+        {"ts": "2025-02-01", "energy_kwh": 12, "observed_meter_hours": 3, "expected_meter_hours": 48}
+    ]
+
+    # The batch for meter 2 must not expose a reading explicitly assigned to meter 1.
+    app.dependency_overrides[verify_api_key] = lambda: AuthenticatedPrincipal(
+        id=1, name="limited", is_superuser=False, allowed_datasource_ids=frozenset({2})
+    )
+    limited = client.get(DAILY_PATH, params=params)
+    assert limited.status_code == 200
+    assert limited.json()["data"] == [
+        {"ts": "2025-02-01", "energy_kwh": 4, "observed_meter_hours": 1, "expected_meter_hours": 24}
+    ]
+
+
 def test_site_totals_count_only_finite_winning_readings(client, auth_headers, site_db):
     site_db.execute(text("""
         INSERT INTO fact_energy_hourly (source_batch_id, datasource_id, ts, energy_kwh) VALUES

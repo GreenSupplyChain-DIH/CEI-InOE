@@ -121,9 +121,10 @@ For site-hourly energy, supply `site_id`, `start_date` and `end_date` (inclusive
 Cyprus dates, up to 366 days). The response contains elapsed hour slots newest
 first, with offset-aware timestamps that distinguish the repeated autumn hour.
 All energy meters visible to the caller at this site count toward `expected_meters`,
-including offline meters. As in `energy/hourly`, readings are attributed through
-their ingest batch. Duplicate readings for one meter and hour count once, using
-the latest ingestion. Repeat the optional `datasource_id` parameter to narrow
+including offline meters. Site reports use the hourly fact's `datasource_id`.
+Only legacy readings with a null `datasource_id` use the meter from the ingest
+batch. Duplicate readings for one meter and hour count once, using the latest
+ingestion. Repeat the optional `datasource_id` parameter to narrow
 the selection, for example to the meters authorized for a dashboard user.
 `energy_kwh` sums the available on-the-hour readings, including measured zeroes.
 It is null when `observed_meters` is zero. Use hours with
