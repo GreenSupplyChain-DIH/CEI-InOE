@@ -13,7 +13,6 @@ sys.path.insert(0, '..')
 
 from models import (
     EnergyHourlyRecord,
-    EnergyDailyRecord,
     EnvironmentalMetricsRecord,
     DairyProductionRecord,
     get_model_for_dataset,
@@ -116,29 +115,6 @@ class TestEnergyHourlyRecord:
         with pytest.raises(ValidationError) as exc_info:
             EnergyHourlyRecord.model_validate(data)
         assert "ts" in str(exc_info.value)
-
-
-class TestEnergyDailyRecord:
-    """Test EnergyDailyRecord model."""
-    
-    def test_valid_record(self):
-        """Valid energy daily record."""
-        data = {"ts": "2024-12-25", "energy_kwh": 1000}
-        record = EnergyDailyRecord.model_validate(data)
-        assert record.ts == date(2024, 12, 25)
-        assert record.energy_kwh == 1000
-    
-    def test_datetime_to_date(self):
-        """Datetime is converted to date."""
-        data = {"ts": "2024-12-25T10:30:00", "energy_kwh": 1000}
-        record = EnergyDailyRecord.model_validate(data)
-        assert record.ts == date(2024, 12, 25)
-    
-    def test_constraint_max(self):
-        """Daily energy cannot exceed 100000 kWh."""
-        data = {"ts": "2024-12-25", "energy_kwh": 150000}
-        with pytest.raises(ValidationError):
-            EnergyDailyRecord.model_validate(data)
 
 
 class TestEnvironmentalMetricsRecord:
@@ -260,14 +236,13 @@ class TestModelRegistry:
         """All datasets are registered."""
         datasets = list_datasets()
         assert "energy_hourly" in datasets
-        assert "energy_daily" in datasets
+        assert "energy_daily" not in datasets
         assert "environmental_metrics" in datasets
         assert "dairy_production" in datasets
     
     def test_get_model_for_dataset(self):
         """Correct model returned for each dataset."""
         assert get_model_for_dataset("energy_hourly") == EnergyHourlyRecord
-        assert get_model_for_dataset("energy_daily") == EnergyDailyRecord
         assert get_model_for_dataset("environmental_metrics") == EnvironmentalMetricsRecord
         assert get_model_for_dataset("dairy_production") == DairyProductionRecord
     

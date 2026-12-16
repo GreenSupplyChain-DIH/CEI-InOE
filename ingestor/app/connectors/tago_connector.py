@@ -1,6 +1,6 @@
 """
 Tago.io Energy API connector.
-Fetches energy consumption data (hourly/daily) from Tago.io API.
+Fetches energy consumption data (hourly) from Tago.io API.
 Extends HttpConnector with Tago-specific device token handling and data transformation.
 """
 
@@ -53,12 +53,6 @@ class TagoConnector(HttpConnector):
         }
     """
     
-    # Variable name mapping: API variable → internal endpoint id
-    VARIABLE_MAP = {
-        'hourly_consumption': 'energy_hourly',
-        'diffday': 'energy_daily',
-    }
-    
     def __init__(self, connector_id: str, config: Dict[str, Any]):
         # Parse Tago-specific config
         self.tago_cfg = TagoConnectorConfig(**config)
@@ -100,8 +94,6 @@ class TagoConnector(HttpConnector):
             device_token = ds.get('device_token')
             if device_token:
                 endpoints.append(f"{ds['external_id']}:hourly_consumption")
-                # Uncomment to enable daily consumption as well:
-                # endpoints.append(f"{ds['external_id']}:diffday")
         return endpoints
 
     def fetch(self, ext_id: str) -> Optional[Any]:
@@ -118,6 +110,9 @@ class TagoConnector(HttpConnector):
             return None
         
         datasource_ext_id, variable_name = parts
+        if variable_name != 'hourly_consumption':
+            logger.error(f"[{self.connector_id}] Unsupported energy variable: {variable_name}")
+            return None
         
         datasource = self._get_datasource(datasource_ext_id)
         if not datasource:
@@ -139,10 +134,6 @@ class TagoConnector(HttpConnector):
         # Get date range for fetch
         start_date, end_date = self._get_date_range(ds_id, datasource_ext_id, variable_name)
         
-        # Determine mapping based on variable
-        mapping_name = self.VARIABLE_MAP.get(variable_name, 'energy_hourly')
-        granularity = 'hourly' if variable_name == 'hourly_consumption' else 'daily'
-
         # Create dynamic endpoint for this device/variable
         endpoint = EndpointConfig(
             id=ext_id,
@@ -158,9 +149,9 @@ class TagoConnector(HttpConnector):
                 'device-token': device_token,
             },
             data_path='result',  # Extract from response.result
-            mapping=f"{self.tago_cfg.mappings_dir}/api_{mapping_name}.yaml",
+            mapping=f"{self.tago_cfg.mappings_dir}/api_energy_hourly.yaml",
             datasource_id=ds_id,
-            granularity=granularity,
+            granularity='hourly',
             use_time_cursor=True,
             timestamp_field='ts',
             enabled=True,
@@ -309,8 +300,7 @@ class TagoConnector(HttpConnector):
         
         if not start_date:
             # Fallback: query max timestamp from data table
-            granularity = 'hourly' if variable_name == 'hourly_consumption' else 'daily'
-            start_date = self._get_max_timestamp_from_data(datasource_id, granularity)
+            start_date = self._get_max_timestamp_from_data(datasource_id)
         
         if not start_date:
             # Default: use lookback
@@ -341,7 +331,7 @@ class TagoConnector(HttpConnector):
             logger.debug(f"[{self.connector_id}] Cursor table query failed: {e}")
             return None
     
-    def _get_max_timestamp_from_data(self, datasource_id: int, granularity: str) -> Optional[datetime]:
+    def _get_max_timestamp_from_data(self, datasource_id: int) -> Optional[datetime]:
         """Fallback: get max timestamp from energy fact table using DAO."""
         try:
             from shared import get_connection
@@ -349,7 +339,7 @@ class TagoConnector(HttpConnector):
             
             with get_connection() as conn:
                 cursor_dao = CursorDAO(conn)
-                return cursor_dao.get_max_energy_timestamp(datasource_id, granularity)
+                return cursor_dao.get_max_energy_timestamp(datasource_id)
             
         except Exception as e:
             logger.debug(f"[{self.connector_id}] Energy table query failed: {e}")

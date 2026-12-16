@@ -10,7 +10,6 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from shared import (
     FactEnergyHourly,
-    FactEnergyDaily,
     EnvironmentalMetrics,
     DairyProduction,
     FactSolarHourly,
@@ -30,7 +29,6 @@ class DataDAO(BaseCoreDAO):
     FINAL_MODELS = {
         'environmental_metrics': EnvironmentalMetrics,
         'fact_energy_hourly': FactEnergyHourly,
-        'fact_energy_daily': FactEnergyDaily,
         'dairy_production': DairyProduction,
         'fact_solar_hourly': FactSolarHourly,
         'fact_solar_daily': FactSolarDaily,

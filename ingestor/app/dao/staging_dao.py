@@ -16,7 +16,6 @@ from sqlalchemy import select, insert, update, func
 from shared import (
     StagingEnvironmentalMetrics,
     StagingEnergyHourly,
-    StagingEnergyDaily,
     StagingDairyProduction,
     StagingSolarKpi,
     StagingWeatherForecast
@@ -59,7 +58,6 @@ class StagingDAO(BaseCoreDAO):
     STAGING_MODELS = {
         'environmental_metrics': StagingEnvironmentalMetrics,
         'energy_hourly': StagingEnergyHourly,
-        'energy_daily': StagingEnergyDaily,
         'dairy_production': StagingDairyProduction,
         'solar_hourly': StagingSolarKpi,
         'solar_daily': StagingSolarKpi,

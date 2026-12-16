@@ -62,7 +62,6 @@ logger = logging.getLogger('backfill_datasource_id')
 # ---------------------------------------------------------------------------
 TABLE_CONFIG = {
     'fact_energy_hourly':    {'pk': 'energy_id', 'ts_col': 'ts'},
-    'fact_energy_daily':     {'pk': 'energy_id', 'ts_col': 'ts'},
     'environmental_metrics': {'pk': 'id',        'ts_col': 'timestamp'},
     'dairy_production':      {'pk': 'id',        'ts_col': 'production_date'},
     'fact_solar_hourly':     {'pk': 'id',        'ts_col': 'ts'},

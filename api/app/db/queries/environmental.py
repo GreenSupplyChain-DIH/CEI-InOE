@@ -1,10 +1,10 @@
 """Environmental metrics queries."""
 
-from datetime import date, datetime
-from sqlalchemy import func
+from datetime import date, datetime, timedelta
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
-from shared import EnvironmentalMetrics
+from shared import Datasource, EnvironmentalDailyAggregateRead, EnvironmentalMetrics
 
 
 def get_metrics(
@@ -45,6 +45,71 @@ def get_metrics(
         .all()
     
     return records, total
+
+
+def get_daily(
+    db: Session,
+    start_date: date,
+    end_date: date,
+    datasource_id: int,
+    page: int = 1,
+    page_size: int = 100,
+    *,
+    site_id: int | None = None,
+) -> tuple[list[EnvironmentalDailyAggregateRead], int]:
+    """Summarize readings from one sensor, including days with no readings."""
+    source = db.query(Datasource.site_id).filter(
+        Datasource.id == datasource_id,
+        Datasource.data_type.in_(("weather", "environmental")),
+    )
+    if site_id is not None:
+        source = source.filter(Datasource.site_id == site_id)
+    sensor = source.first()
+    if sensor is None:
+        return [], 0
+
+    total = (end_date - start_date).days + 1
+    offset = (page - 1) * page_size
+    if offset >= total:
+        return [], total
+
+    last_day = end_date - timedelta(days=offset)
+    page_days = min(page_size, total - offset)
+    query = text("""
+        WITH days AS (
+            SELECT CAST(:last_day AS date) - n AS day
+            FROM generate_series(0, :page_days - 1) AS n
+        ), report AS (
+            SELECT * FROM reporting.v_env_daily
+            WHERE datasource_id = :datasource_id AND site_id IS NOT DISTINCT FROM :sensor_site
+              AND local_date BETWEEN :first_day AND :last_day
+        )
+        SELECT :datasource_id AS datasource_id, d.day AS ts,
+               r.temperature_sum, r.avg_temperature, r.min_temperature, r.max_temperature,
+               r.latest_temperature, r.latest_temperature_ts,
+               coalesce(r.temperature_count, 0) AS temperature_count,
+               coalesce(r.temperature_observed_hours, 0) AS temperature_observed_hours,
+               r.humidity_sum, r.avg_humidity, r.min_humidity, r.max_humidity,
+               r.latest_humidity, r.latest_humidity_ts,
+               coalesce(r.humidity_count, 0) AS humidity_count,
+               coalesce(r.humidity_observed_hours, 0) AS humidity_observed_hours,
+               r.thi_sum, r.avg_thi, coalesce(r.thi_count, 0) AS thi_count,
+               coalesce(r.thi_observed_hours, 0) AS thi_observed_hours,
+               coalesce(r.expected_hours, (extract(epoch FROM (
+                   ((d.day + 1)::timestamp AT TIME ZONE 'Europe/Nicosia') -
+                   (d.day::timestamp AT TIME ZONE 'Europe/Nicosia')
+               )) / 3600)::integer) AS expected_hours
+        FROM days AS d LEFT JOIN report AS r ON r.local_date = d.day
+        ORDER BY d.day DESC
+    """)
+    rows = db.execute(query, {
+        "datasource_id": datasource_id,
+        "sensor_site": sensor.site_id,
+        "first_day": last_day - timedelta(days=page_days - 1),
+        "last_day": last_day,
+        "page_days": page_days,
+    }).mappings()
+    return [EnvironmentalDailyAggregateRead.model_validate(row) for row in rows], total
 
 
 def get_latest(db: Session, datasource_id: int | None = None) -> EnvironmentalMetrics | None:

@@ -42,7 +42,6 @@ result = conn.execute(stmt)
 - **Datasource**: Unified source registry (devices, files, APIs)
 - **IngestBatch**: Ingestion batch tracking (replaces ingest_file)
 - **FactEnergyHourly**: Hourly energy readings
-- **FactEnergyDaily**: Daily energy aggregates
 - **EnvironmentalMetrics**: Weather/environmental data
 - **DairyProduction**: Dairy production metrics
 - **PipelineExecution**: Pipeline stage tracking

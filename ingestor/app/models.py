@@ -182,33 +182,6 @@ class EnergyHourlyRecord(BaseRecord):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Energy Daily Record
-# ══════════════════════════════════════════════════════════════════════════════
-
-class EnergyDailyRecord(BaseRecord):
-    """
-    Pydantic model for fact_energy_daily table.
-
-    Database schema:
-        - ts: DATE NOT NULL
-        - energy_kwh: FLOAT NOT NULL
-    """
-    ts: date
-    energy_kwh: float = Field(ge=0, le=100000, description="Daily energy consumption in kWh")
-
-    @field_validator('ts', mode='before')
-    @classmethod
-    def validate_ts(cls, v):
-        return parse_date_with_ampm(v)
-    
-    @field_validator('energy_kwh', mode='before')
-    @classmethod
-    def validate_energy_kwh(cls, v):
-        result = parse_european_float(v)
-        return result if result is not None else 0.0
-
-
-# ══════════════════════════════════════════════════════════════════════════════
 # Environmental Metrics Record
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -417,7 +390,6 @@ class WeatherForecastRecord(BaseRecord):
 
 MODEL_REGISTRY: Dict[str, type[BaseRecord]] = {
     'energy_hourly': EnergyHourlyRecord,
-    'energy_daily': EnergyDailyRecord,
     'environmental_metrics': EnvironmentalMetricsRecord,
     'dairy_production': DairyProductionRecord,
     'solar_hourly': SolarRecord,
